@@ -18,6 +18,8 @@
   #chartBox { position: relative; height: 640px; margin-top: 8px; }
   #songChartBox { position: relative; height: 420px; margin-top: 8px; }
   #ratioChartBox { position: relative; height: 340px; margin-top: 8px; }
+  #historyList { max-height: 160px; overflow-y: auto; border: 1px solid #ddd; padding: 4px 8px; margin: 4px 0 12px; font-size: 14px; }
+  #historyList div { padding: 2px 0; }
   #songView h2 { font-size: 18px; margin: 28px 0 4px; }
   #lineTip { position: absolute; z-index: 5; background: rgba(0,0,0,.85); color: #fff; padding: 6px 8px;
     border-radius: 4px; font-size: 12px; pointer-events: none; white-space: pre-line; max-width: 380px; }
@@ -74,6 +76,11 @@
     <button id="songGo">表示</button>
     <span class="note">動画ページのURLを貼り付けてもかまいません。表の「作品ID」をクリックしても開けます。</span>
   </p>
+  <div id="songHistory">
+    <div class="note">検索履歴（最新50件／このブラウザに保存されます）
+      <button id="historyClear" type="button">履歴を消す</button></div>
+    <div id="historyList"></div>
+  </div>
   <p id="songInfo"></p>
   <div id="songMetrics"></div>
   <div id="songChartBox"><canvas id="songChart"></canvas></div>
@@ -714,6 +721,51 @@ async function drawChart(asc, token) {
 /* ---------- 曲別推移 ---------- */
 let songToken = 0;
 
+/* --- 検索履歴（このブラウザの localStorage に、最新50件まで保存） --- */
+const HISTORY_KEY = 'mushoku_song_history_v1';
+const HISTORY_MAX = 50;
+
+function loadHistory() {
+  try {
+    const a = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+    return Array.isArray(a) ? a.filter(h => h && typeof h.id === 'string') : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveHistory(list) {
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list)); } catch (e) { /* 保存できない環境では何もしない */ }
+}
+
+function addHistory(id, title) {
+  let list = loadHistory().filter(h => h.id.toLowerCase() !== id.toLowerCase());
+  list.unshift({ id, title: title ?? '', at: Date.now() }); // 同じ曲は、先頭に移す
+  list = list.slice(0, HISTORY_MAX);
+  saveHistory(list);
+  renderHistory();
+}
+
+function renderHistory() {
+  const box = $('historyList');
+  box.replaceChildren();
+  const list = loadHistory();
+  if (!list.length) {
+    box.textContent = 'まだ履歴はありません。';
+    return;
+  }
+  for (const h of list) {
+    const row = document.createElement('div');
+    const a = document.createElement('a');
+    a.href = '#';
+    a.title = 'この曲の推移を見る';
+    a.textContent = `${h.id}　${h.title}`;
+    a.onclick = e => { e.preventDefault(); openSong(h.id); };
+    row.appendChild(a);
+    box.appendChild(row);
+  }
+}
+
 // 入力から作品ID（英字2文字＋数字）を取り出す。動画ページのURLを貼り付けても使える
 function extractId(s) {
   const m = String(s).toLowerCase().match(/[a-z]{2}\d+/);
@@ -784,6 +836,7 @@ async function renderSong() {
       `作品ID: ${last.contentId}　`, a,
       `　（投稿: ${fmtDate(last.startTime)}／データあり ${found.length}/${recs.length}日）`
     );
+    addHistory(last.contentId, last.title); // 見つかった曲だけを履歴に残す
   }
   renderSongTable();
   drawSongChart();
@@ -987,6 +1040,14 @@ async function init() {
     $('songMetrics').appendChild(l);
   }
   $('songGo').onclick = renderSong;
+  $('historyClear').onclick = () => {
+    if (!loadHistory().length) return;
+    if (confirm('検索履歴をすべて消しますか？')) {
+      saveHistory([]);
+      renderHistory();
+    }
+  };
+  renderHistory();
   $('songId').onkeydown = e => { if (e.key === 'Enter') renderSong(); };
 
   renderRangeRadios();
