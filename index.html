@@ -17,6 +17,8 @@
   .wrap { overflow-x: auto; }
   #chartBox { position: relative; height: 640px; margin-top: 8px; }
   #songChartBox { position: relative; height: 420px; margin-top: 8px; }
+  #lineTip { position: absolute; z-index: 5; background: rgba(0,0,0,.85); color: #fff; padding: 6px 8px;
+    border-radius: 4px; font-size: 12px; pointer-events: none; white-space: pre-line; max-width: 380px; }
   .note { color: #666; font-size: 13px; }
 </style>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
@@ -59,8 +61,8 @@
     <label><input type="checkbox" id="logScale"> 対数目盛</label>
     <span id="graphMsg"></span>
   </p>
-  <p class="note">1本の線が1曲です。点をクリックすると動画ページが開きます。取得日ごとのデータが2日分以上たまると、点が線でつながります。「全曲」など本数が多い範囲は、表示に時間がかかることがあります。「増加割合増加曲」は、最新の取得日で増加率が増えた曲だけを、全期間の線で表示します。</p>
-  <div id="chartBox"><canvas id="chart"></canvas></div>
+  <p class="note">1本の線が1曲です。線や点にカーソルを合わせると、その曲の名前が表示されます。クリックすると動画ページが開きます（スマホは、線や点をタップして曲名を表示し、もう一度タップすると開きます）。取得日ごとのデータが2日分以上たまると、点が線でつながります。「全曲」など本数が多い範囲は、表示に時間がかかることがあります。「増加割合増加曲」は、最新の取得日で増加率が増えた曲だけを、全期間の線で表示します。</p>
+  <div id="chartBox"><canvas id="chart"></canvas><div id="lineTip" hidden></div></div>
 </div>
 
 <!-- 曲別推移 -->
@@ -435,6 +437,154 @@ async function load(date) {
 /* ---------- グラフ ---------- */
 let graphToken = 0;
 
+/* --- 線へのホバー（線や点の近くにカーソルを合わせると、その曲を表示する） --- */
+const HOVER_DIST = 10;   // 線からこのピクセル数以内なら、その線にカーソルが合っているとみなす
+let geom = null;         // データセットごとの点の座標
+let hoverDi = null;      // 強調表示中のデータセット番号
+let pinnedDi = null;     // スマホで1回目のタップをした曲
+let lastPointerType = 'mouse';
+let graphMetricLabel = '';
+
+function getGeom() {
+  if (geom || !chart) return geom;
+  geom = chart.data.datasets.map((ds, di) => {
+    const meta = chart.getDatasetMeta(di);
+    const pts = [];
+    meta.data.forEach((el, j) => {
+      if (ds.data[j] != null && Number.isFinite(el.x) && Number.isFinite(el.y)) {
+        pts.push({ x: el.x, y: el.y, j });
+      }
+    });
+    return pts;
+  });
+  return geom;
+}
+
+function segDist2(px, py, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const l2 = dx * dx + dy * dy;
+  let t = l2 ? ((px - a.x) * dx + (py - a.y) * dy) / l2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  const cx = a.x + t * dx, cy = a.y + t * dy;
+  return (px - cx) ** 2 + (py - cy) ** 2;
+}
+
+// カーソルにいちばん近い線を探す。戻り値: {di: データセット番号, j: いちばん近い取得日の番号}
+function nearestLine(mx, my) {
+  const g = getGeom();
+  if (!g) return null;
+  let best = null;
+  let bestD = HOVER_DIST * HOVER_DIST;
+  for (let di = 0; di < g.length; di++) {
+    const pts = g[di];
+    if (pts.length === 1) {
+      const d = (mx - pts[0].x) ** 2 + (my - pts[0].y) ** 2;
+      if (d < bestD) { bestD = d; best = { di, j: pts[0].j }; }
+      continue;
+    }
+    for (let k = 0; k < pts.length - 1; k++) {
+      const d = segDist2(mx, my, pts[k], pts[k + 1]);
+      if (d < bestD) {
+        bestD = d;
+        const near = Math.abs(mx - pts[k].x) <= Math.abs(mx - pts[k + 1].x) ? pts[k] : pts[k + 1];
+        best = { di, j: near.j };
+      }
+    }
+  }
+  return best;
+}
+
+function showLineTip(hit, mx, my) {
+  const tip = $('lineTip');
+  const ds = chart.data.datasets[hit.di];
+  const v = ds.data[hit.j];
+  tip.textContent =
+    `${ds.contentId}  ${ds.label}\n${chart.data.labels[hit.j]}  ${graphMetricLabel}: ${v == null ? '-' : v.toLocaleString()}`;
+  tip.hidden = false;
+  const boxW = $('chartBox').clientWidth;
+  const w = tip.offsetWidth;
+  let left = mx + 14;
+  if (left + w > boxW) left = mx - w - 14;
+  tip.style.left = Math.max(0, left) + 'px';
+  tip.style.top = (my + 14) + 'px';
+}
+
+function applyHit(hit, mx, my) {
+  const tip = $('lineTip');
+  if (hit) {
+    showLineTip(hit, mx, my);
+    $('chart').style.cursor = 'pointer';
+  } else {
+    tip.hidden = true;
+    $('chart').style.cursor = 'default';
+  }
+  const di = hit ? hit.di : null;
+  if (di !== hoverDi) {
+    hoverDi = di;
+    if (chart) chart.draw(); // 強調表示を描き直す
+  }
+}
+
+function setupHover(canvas) {
+  let waiting = false;
+  let lastEv = null;
+  const pos = ev => {
+    const r = canvas.getBoundingClientRect();
+    return [ev.clientX - r.left, ev.clientY - r.top];
+  };
+  canvas.onpointerdown = ev => { lastPointerType = ev.pointerType; };
+  canvas.onpointermove = ev => {
+    if (ev.pointerType === 'touch') return;
+    lastEv = ev;
+    if (waiting) return;
+    waiting = true;
+    requestAnimationFrame(() => {
+      waiting = false;
+      const [mx, my] = pos(lastEv);
+      applyHit(nearestLine(mx, my), mx, my);
+    });
+  };
+  canvas.onpointerleave = ev => {
+    if (ev.pointerType === 'touch') return; // スマホでは、タップ後も表示を残す
+    applyHit(null);
+  };
+  canvas.onclick = ev => {
+    const [mx, my] = pos(ev);
+    const hit = nearestLine(mx, my);
+    if (!hit) { pinnedDi = null; applyHit(null); return; }
+    if (lastPointerType === 'touch' && pinnedDi !== hit.di) {
+      pinnedDi = hit.di; // 1回目のタップは、曲名の表示だけ
+      applyHit(hit, mx, my);
+      return;
+    }
+    const id = chart.data.datasets[hit.di].contentId;
+    window.open('https://nico.ms/' + encodeURIComponent(id), '_blank', 'noopener');
+  };
+}
+
+// カーソルが合っている線を太くして上に重ねて描く
+const HOVER_PLUGIN = {
+  id: 'hoverLine',
+  afterUpdate() { geom = null; },
+  afterDatasetsDraw(ch) {
+    if (hoverDi == null) return;
+    const g = getGeom();
+    const pts = g && g[hoverDi];
+    if (!pts || !pts.length) return;
+    const ctx = ch.ctx;
+    const color = ch.data.datasets[hoverDi].borderColor;
+    ctx.save();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.stroke();
+    pts.forEach(p => { ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI * 2); ctx.fill(); });
+    ctx.restore();
+  },
+};
+
 async function renderGraph() {
   const token = ++graphToken;
   const msg = $('graphMsg');
@@ -517,6 +667,10 @@ async function drawChart(asc, token) {
   }
 
   if (chart) chart.destroy();
+  geom = null;
+  hoverDi = null;
+  pinnedDi = null;
+  $('lineTip').hidden = true;
   chart = new Chart($('chart'), {
     type: 'line',
     data: { labels: asc, datasets },
@@ -524,15 +678,7 @@ async function drawChart(asc, token) {
       animation: false,
       responsive: true,
       maintainAspectRatio: false,
-      interaction: { mode: 'nearest', intersect: true },
-      plugins: {
-        legend: { display: false },
-        tooltip: {
-          callbacks: {
-            label: c => `${c.dataset.contentId} ${c.dataset.label}: ${c.formattedValue}`,
-          },
-        },
-      },
+      plugins: { legend: { display: false }, tooltip: { enabled: false } },
       scales: {
         x: { title: { display: true, text: '取得日' } },
         y: {
@@ -542,13 +688,11 @@ async function drawChart(asc, token) {
           title: { display: true, text: metricLabel },
         },
       },
-      onClick: (e, els) => {
-        if (!els.length) return;
-        const id = datasets[els[0].datasetIndex].contentId;
-        window.open('https://nico.ms/' + encodeURIComponent(id), '_blank', 'noopener');
-      },
     },
+    plugins: [HOVER_PLUGIN],
   });
+  graphMetricLabel = metricLabel;
+  setupHover($('chart'));
 }
 
 /* ---------- 曲別推移 ---------- */
