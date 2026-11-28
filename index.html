@@ -17,6 +17,8 @@
   .wrap { overflow-x: auto; }
   #chartBox { position: relative; height: 640px; margin-top: 8px; }
   #songChartBox { position: relative; height: 420px; margin-top: 8px; }
+  #ratioChartBox { position: relative; height: 340px; margin-top: 8px; }
+  #songView h2 { font-size: 18px; margin: 28px 0 4px; }
   #lineTip { position: absolute; z-index: 5; background: rgba(0,0,0,.85); color: #fff; padding: 6px 8px;
     border-radius: 4px; font-size: 12px; pointer-events: none; white-space: pre-line; max-width: 380px; }
   .note { color: #666; font-size: 13px; }
@@ -85,6 +87,20 @@
     </table>
   </div>
   <p class="note">数値の横のカッコ内は、前回の取得日と比べた増減です。順位は、その日の全曲の中での順位です。</p>
+
+  <h2>再生数の増加量に対する、いいね・マイリスト・コメントの増加量</h2>
+  <p class="note">前回の取得日から今回の取得日までの増加量です。割合は「いいね（マイリスト・コメント）の増加量 ÷ 再生数の増加量」で、再生数が増えていない期間は計算できないので「—」になります。</p>
+  <p id="ratioInfo"></p>
+  <div id="ratioChartBox"><canvas id="ratioChart"></canvas></div>
+  <div class="wrap">
+    <table>
+      <thead><tr>
+        <th>期間（前回→今回）</th><th>再生数の増加量</th><th>いいねの増加量</th><th>マイリストの増加量</th><th>コメントの増加量</th>
+        <th>いいね÷再生数</th><th>マイリスト÷再生数</th><th>コメント÷再生数</th>
+      </tr></thead>
+      <tbody id="ratioBody"></tbody>
+    </table>
+  </div>
 </div>
 
 <script>
@@ -723,6 +739,7 @@ async function renderSong() {
     songRecs = [];
     renderSongTable();
     drawSongChart();
+    renderRatio();
     return;
   }
   if (!dates.length) { info.textContent = 'データがありません'; return; }
@@ -770,6 +787,7 @@ async function renderSong() {
   }
   renderSongTable();
   drawSongChart();
+  renderRatio();
 }
 
 function renderSongTable() {
@@ -840,6 +858,107 @@ function drawSongChart() {
           title: { display: true, text: 'いいね・コメント・マイリスト' },
           grid: { drawOnChartArea: false },
         },
+      },
+    },
+  });
+}
+
+/* ---------- 曲別推移: 再生数の増加量に対する増加量の割合 ---------- */
+let ratioChart = null;
+const delta = (a, b) => (a != null && b != null ? b - a : null);
+// 再生数が増えていない期間は計算できない（null）
+const ratioPct = (x, dv) => (x != null && dv != null && dv > 0 ? (x / dv) * 100 : null);
+const fmtRatio = r => (r == null ? '—' : r.toFixed(2) + '%');
+
+// データのある取得日どうしを前から順に結び、期間ごとの増加量を求める
+function songIntervals() {
+  const out = [];
+  let prev = null;
+  for (const rec of songRecs) {
+    if (!rec.row) continue;
+    if (prev) {
+      out.push({
+        from: prev.date,
+        to: rec.date,
+        dv: delta(prev.row.viewCounter, rec.row.viewCounter),
+        dl: delta(prev.row.likeCounter, rec.row.likeCounter),
+        dm: delta(prev.row.mylistCounter, rec.row.mylistCounter),
+        dc: delta(prev.row.commentCounter, rec.row.commentCounter),
+      });
+    }
+    prev = rec;
+  }
+  return out;
+}
+
+function renderRatio() {
+  const items = songIntervals();
+  const info = $('ratioInfo');
+  const body = $('ratioBody');
+  body.replaceChildren();
+  if (ratioChart) { ratioChart.destroy(); ratioChart = null; }
+
+  if (!items.length) {
+    info.textContent = songRecs.some(r => r.row)
+      ? '増加量を計算するには、この曲のデータが2日分以上必要です。'
+      : '';
+    return;
+  }
+  info.textContent = '';
+
+  // 表（新しい期間を上に）
+  for (const it of [...items].reverse()) {
+    const tr = document.createElement('tr');
+    tr.appendChild(td(`${it.from} → ${it.to}`));
+    for (const x of [it.dv, it.dl, it.dm, it.dc]) {
+      tr.appendChild(td(x == null ? '—' : fmtDiff(x), 'num'));
+    }
+    for (const x of [it.dl, it.dm, it.dc]) {
+      tr.appendChild(td(fmtRatio(ratioPct(x, it.dv)), 'num'));
+    }
+    body.appendChild(tr);
+  }
+
+  // グラフ
+  const defs = [
+    ['dl', 'いいねの増加量 ÷ 再生数の増加量', '#ff7f0e'],
+    ['dm', 'マイリストの増加量 ÷ 再生数の増加量', '#d62728'],
+    ['dc', 'コメントの増加量 ÷ 再生数の増加量', '#2ca02c'],
+  ];
+  ratioChart = new Chart($('ratioChart'), {
+    type: 'line',
+    data: {
+      labels: items.map(it => it.to),
+      datasets: defs.map(([k, label, color]) => ({
+        label,
+        data: items.map(it => ratioPct(it[k], it.dv)),
+        borderColor: color,
+        backgroundColor: color,
+        spanGaps: true,
+        tension: 0,
+        pointRadius: 3,
+        pointHoverRadius: 6,
+      })),
+    },
+    options: {
+      animation: false,
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        tooltip: {
+          callbacks: {
+            title: ctxs => {
+              const it = items[ctxs[0].dataIndex];
+              return `${it.from} → ${it.to}`;
+            },
+            label: c => `${c.dataset.label}: ${c.parsed.y == null ? '—' : c.parsed.y.toFixed(2) + '%'}`,
+          },
+        },
+      },
+      scales: {
+        x: { title: { display: true, text: '期間の終わりの取得日' } },
+        y: { title: { display: true, text: '再生数の増加量に対する割合（%）' } },
       },
     },
   });
