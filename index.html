@@ -6,16 +6,17 @@
 <title>無色透名祭4 ランキング記録</title>
 <style>
   body { font-family: sans-serif; max-width: 1100px; margin: 1rem auto; padding: 0 1rem; }
-  #views button, #tabs button, #pager button { margin: 0 4px 4px 0; padding: 6px 10px; cursor: pointer; }
+  #views button, #tabs button, #pager button, #songGo { margin: 0 4px 4px 0; padding: 6px 10px; cursor: pointer; }
   #views button.active, #tabs button.active { background: #333; color: #fff; }
   #tabs { margin-bottom: 8px; }
   .rangeRow { margin: 8px 0; }
-  .rangeRow label { margin-right: 12px; white-space: nowrap; cursor: pointer; }
+  .rangeRow label, #songMetrics label { margin-right: 12px; white-space: nowrap; cursor: pointer; }
   table { border-collapse: collapse; width: 100%; margin-top: 8px; }
   th, td { border-bottom: 1px solid #ccc; padding: 4px 6px; text-align: left; font-size: 14px; }
   td.num { text-align: right; }
   .wrap { overflow-x: auto; }
   #chartBox { position: relative; height: 640px; margin-top: 8px; }
+  #songChartBox { position: relative; height: 420px; margin-top: 8px; }
   .note { color: #666; font-size: 13px; }
 </style>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
@@ -24,9 +25,12 @@
 <h1>無色透名祭4参加曲 ランキング記録</h1>
 
 <div id="views"></div>
-<div id="tabs"></div>
-<div class="rangeRow">表示範囲：<span id="rangeRadios"></span></div>
-<div class="rangeRow">表示範囲：<span id="growthRadio"></span> <span id="rangeNote" class="note"></span></div>
+
+<div id="filters">
+  <div id="tabs"></div>
+  <div class="rangeRow">表示範囲：<span id="rangeRadios"></span></div>
+  <div class="rangeRow">表示範囲：<span id="growthRadio"></span> <span id="rangeNote" class="note"></span></div>
+</div>
 
 <!-- 表 -->
 <div id="tableView">
@@ -59,6 +63,28 @@
   <div id="chartBox"><canvas id="chart"></canvas></div>
 </div>
 
+<!-- 曲別推移 -->
+<div id="songView" hidden>
+  <p>
+    <label>作品ID <input id="songId" size="28" placeholder="例: sm12345678 / so12345678"></label>
+    <button id="songGo">表示</button>
+    <span class="note">動画ページのURLを貼り付けてもかまいません。表の「作品ID」をクリックしても開けます。</span>
+  </p>
+  <p id="songInfo"></p>
+  <div id="songMetrics"></div>
+  <div id="songChartBox"><canvas id="songChart"></canvas></div>
+  <div class="wrap">
+    <table>
+      <thead><tr>
+        <th>取得日</th><th>再生数</th><th>いいね！</th><th>コメント</th><th>マイリスト</th>
+        <th>再生数順位</th><th>いいね順位</th><th>コメント順位</th><th>マイリスト順位</th>
+      </tr></thead>
+      <tbody id="songBody"></tbody>
+    </table>
+  </div>
+  <p class="note">数値の横のカッコ内は、前回の取得日と比べた増減です。順位は、その日の全曲の中での順位です。</p>
+</div>
+
 <script>
 const WORKER = 'https://mushoku-ranking.hitoiki4105.workers.dev';
 const PAGE_SIZE = 200;
@@ -78,6 +104,13 @@ const DEFAULT_METRIC = {
   viewCounter: 'viewCounter', likeCounter: 'likeCounter',
   commentCounter: 'commentCounter', mylistCounter: 'mylistCounter',
 };
+// 曲別推移のグラフの項目（キー, 表示名, 色, 縦軸）
+const SONG_METRICS = [
+  ['viewCounter', '再生数', '#1f77b4', 'y'],
+  ['likeCounter', 'いいね！数', '#ff7f0e', 'y2'],
+  ['commentCounter', 'コメント数', '#2ca02c', 'y2'],
+  ['mylistCounter', 'マイリスト登録数', '#d62728', 'y2'],
+];
 
 let dates = [];        // 取得日の一覧（新しい順）
 const cache = {};      // 取得日 -> データ（Promise）
@@ -90,10 +123,13 @@ let range = 0;         // 表示範囲: ブロック番号（0始まり）、'al
 let maxSongs = 0;      // これまでに読み込んだ中で最も多い曲数
 let page = 0;
 let chart = null;
+let songChart = null;
+let songRecs = [];     // 曲別推移: 取得日ごとの記録（古い順）
 
 const fmtDate = s => s ? new Date(s).toLocaleString('ja-JP') : '';
 const fmtNum = n => (n ?? '').toLocaleString?.() ?? '';
 const fmtPct = x => (x * 100).toFixed(1) + '%';
+const fmtDiff = n => (n >= 0 ? '+' : '') + n.toLocaleString();
 const $ = id => document.getElementById(id);
 
 /* ---------- データの読み込みと並べ替え ---------- */
@@ -200,22 +236,37 @@ function td(text, cls) {
 }
 
 /* ---------- ボタン類 ---------- */
+function applyView() {
+  $('tableView').hidden = view !== 'table';
+  $('graphView').hidden = view !== 'graph';
+  $('songView').hidden = view !== 'song';
+  $('filters').hidden = view === 'song'; // 曲別推移では、タブと表示範囲は使わない
+}
+
 function renderViews() {
   const box = $('views');
   box.replaceChildren();
-  for (const [key, label] of [['table', '表'], ['graph', 'グラフ']]) {
+  for (const [key, label] of [['table', '表'], ['graph', 'グラフ'], ['song', '曲別推移']]) {
     const b = document.createElement('button');
     b.textContent = label;
     if (key === view) b.className = 'active';
     b.onclick = () => {
       view = key;
-      $('tableView').hidden = view !== 'table';
-      $('graphView').hidden = view !== 'graph';
+      applyView();
       renderViews();
       if (view === 'graph') renderGraph();
+      if (view === 'song') renderSong();
     };
     box.appendChild(b);
   }
+}
+
+function openSong(id) {
+  $('songId').value = id;
+  view = 'song';
+  applyView();
+  renderViews();
+  renderSong();
 }
 
 function renderTabs() {
@@ -333,7 +384,17 @@ async function renderTable() {
   for (const v of list.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)) {
     const tr = document.createElement('tr');
     tr.appendChild(td(v.rank, 'num'));
-    tr.appendChild(td(v.contentId));
+
+    // 作品ID（クリックすると曲別推移を開く）
+    const idCell = document.createElement('td');
+    const ia = document.createElement('a');
+    ia.href = '#';
+    ia.title = 'この曲の推移を見る';
+    ia.textContent = v.contentId;
+    ia.onclick = e => { e.preventDefault(); openSong(v.contentId); };
+    idCell.appendChild(ia);
+    tr.appendChild(idCell);
+
     const t = document.createElement('td');
     const a = document.createElement('a');
     a.href = 'https://nico.ms/' + encodeURIComponent(v.contentId);
@@ -490,6 +551,156 @@ async function drawChart(asc, token) {
   });
 }
 
+/* ---------- 曲別推移 ---------- */
+let songToken = 0;
+
+// 入力から作品ID（英字2文字＋数字）を取り出す。動画ページのURLを貼り付けても使える
+function extractId(s) {
+  const m = String(s).toLowerCase().match(/[a-z]{2}\d+/);
+  return m ? m[0] : '';
+}
+
+function findRow(d, id) {
+  if (!d.legacy) return d.rows.find(r => r.contentId.toLowerCase() === id) ?? null;
+  for (const list of Object.values(d.lists)) {
+    const hit = list.find(r => r.contentId.toLowerCase() === id);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+async function renderSong() {
+  const token = ++songToken;
+  const info = $('songInfo');
+  const id = extractId($('songId').value);
+
+  if (!id) {
+    info.textContent = '作品ID（sm・soなどから始まる文字列）を入力してください。';
+    songRecs = [];
+    renderSongTable();
+    drawSongChart();
+    return;
+  }
+  if (!dates.length) { info.textContent = 'データがありません'; return; }
+
+  const asc = [...dates].sort(); // 古い順
+  let n = 0;
+  for (let i = 0; i < asc.length; i += 4) {
+    info.textContent = `読み込み中… ${n}/${asc.length}日`;
+    const batch = asc.slice(i, i + 4);
+    await Promise.all(batch.map(getData));
+    n += batch.length;
+    if (token !== songToken) return;
+  }
+
+  const recs = [];
+  for (const date of asc) {
+    const d = await getData(date);
+    const row = findRow(d, id);
+    if (!row) { recs.push({ date, row: null }); continue; }
+    const ranks = {};
+    for (const [key] of TABS) {
+      const hit = fullList(d, key).find(r => r.contentId.toLowerCase() === id);
+      ranks[key] = hit ? hit.rank : null;
+    }
+    recs.push({ date, row, ranks });
+  }
+  if (token !== songToken) return;
+  songRecs = recs;
+
+  const found = recs.filter(r => r.row);
+  info.replaceChildren();
+  if (!found.length) {
+    info.textContent = `「${id}」は、保存されているどの取得日のデータにも見つかりませんでした。`;
+  } else {
+    const last = found[found.length - 1].row;
+    const a = document.createElement('a');
+    a.href = 'https://nico.ms/' + encodeURIComponent(last.contentId);
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.textContent = last.title;
+    info.append(
+      `作品ID: ${last.contentId}　`, a,
+      `　（投稿: ${fmtDate(last.startTime)}／データあり ${found.length}/${recs.length}日）`
+    );
+  }
+  renderSongTable();
+  drawSongChart();
+}
+
+function renderSongTable() {
+  const body = $('songBody');
+  body.replaceChildren();
+
+  // 前回の取得日との増減を出すため、古い順に前の記録を持たせる
+  const items = [];
+  let prev = null;
+  for (const rec of songRecs) {
+    items.push({ rec, prev });
+    if (rec.row) prev = rec.row;
+  }
+
+  for (const { rec, prev: p } of items.reverse()) { // 新しい日を上に
+    const tr = document.createElement('tr');
+    tr.appendChild(td(rec.date));
+    if (!rec.row) {
+      const c = td('この日のデータに載っていません');
+      c.colSpan = 8;
+      tr.appendChild(c);
+      body.appendChild(tr);
+      continue;
+    }
+    for (const [key] of SONG_METRICS) {
+      const v = rec.row[key];
+      let text = fmtNum(v);
+      if (p && p[key] != null && v != null) text += `（${fmtDiff(v - p[key])}）`;
+      tr.appendChild(td(text, 'num'));
+    }
+    for (const [key] of TABS) tr.appendChild(td(rec.ranks[key] ?? '—', 'num'));
+    body.appendChild(tr);
+  }
+}
+
+function drawSongChart() {
+  if (songChart) { songChart.destroy(); songChart = null; }
+  if (!songRecs.some(r => r.row)) return;
+
+  const sel = SONG_METRICS.filter(m => $('sm_' + m[0]).checked);
+  const datasets = sel.map(([key, label, color, axis]) => ({
+    label,
+    data: songRecs.map(r => (r.row ? r.row[key] ?? null : null)),
+    borderColor: color,
+    backgroundColor: color,
+    yAxisID: axis,
+    spanGaps: true,
+    tension: 0,
+    pointRadius: 3,
+    pointHoverRadius: 6,
+  }));
+  const usesY = sel.some(m => m[3] === 'y');
+  const usesY2 = sel.some(m => m[3] === 'y2');
+
+  songChart = new Chart($('songChart'), {
+    type: 'line',
+    data: { labels: songRecs.map(r => r.date), datasets },
+    options: {
+      animation: false,
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      scales: {
+        x: { title: { display: true, text: '取得日' } },
+        y: { position: 'left', display: usesY, title: { display: true, text: '再生数' } },
+        y2: {
+          position: 'right', display: usesY2,
+          title: { display: true, text: 'いいね・コメント・マイリスト' },
+          grid: { drawOnChartArea: false },
+        },
+      },
+    },
+  });
+}
+
 /* ---------- 初期化 ---------- */
 async function init() {
   for (const [key, label] of METRICS) {
@@ -501,9 +712,24 @@ async function init() {
   $('metric').onchange = () => { if (view === 'graph') renderGraph(); };
   $('logScale').onchange = () => { if (view === 'graph') renderGraph(); };
 
+  // 曲別推移: 表示する項目のチェックボックス
+  for (const [key, label] of SONG_METRICS) {
+    const l = document.createElement('label');
+    const c = document.createElement('input');
+    c.type = 'checkbox';
+    c.id = 'sm_' + key;
+    c.checked = true;
+    c.onchange = drawSongChart;
+    l.append(c, ' ' + label);
+    $('songMetrics').appendChild(l);
+  }
+  $('songGo').onclick = renderSong;
+  $('songId').onkeydown = e => { if (e.key === 'Enter') renderSong(); };
+
   renderRangeRadios();
   renderViews();
   renderTabs();
+  applyView();
 
   dates = await (await fetch(WORKER + '/list')).json();
   if (!dates.length) {
