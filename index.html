@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>無色透名祭4 ランキング記録</title>
+<title>無色透名祭４　hitoikiの統計分析室</title>
 <style>
   body { font-family: sans-serif; max-width: 1100px; margin: 1rem auto; padding: 0 1rem; }
   #views button, #tabs button, #pager button, #songGo { margin: 0 4px 4px 0; padding: 6px 10px; cursor: pointer; }
@@ -31,7 +31,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
 </head>
 <body>
-<h1>無色透名祭4参加曲 ランキング記録</h1>
+<h1>無色透名祭４　hitoikiの統計分析室</h1>
 
 <div id="views"></div>
 
@@ -122,8 +122,12 @@
   <p>
     <label>基準日 <input type="date" id="reactBase" value="2026-11-24"></label>
     <label>集計の終了日 <input type="date" id="reactEnd" value="2026-11-29"></label>
-    <label>再生数の最小増加量 <input type="number" id="reactMinViews" value="100" min="1" style="width:80px"></label>
-    <span class="note">（基準日の前・以降のそれぞれの期間での合計。少なすぎると割合が不安定になるため、足りない曲は除きます）</span>
+  </p>
+  <p>再生数の増加量の条件：
+    <label><input type="radio" name="reactViews" id="reactViewsMin" checked> 最小増加量を指定
+      <input type="number" id="reactMinViews" value="100" min="1" style="width:80px"> 以上</label>
+    <label><input type="radio" name="reactViews" id="reactViewsLow"> 再生数の増加量が99以下（1〜99）</label>
+    <span class="note">（基準日の前・以降のそれぞれの期間での、増加量の合計に対する条件です。どちらの期間も条件を満たす曲だけが対象です。少なすぎると割合が不安定になるため、「最小増加量」は100が初期値です。「99以下」は、増加量が0以下の曲では割合が出せないため、1〜99の曲が対象です）</span>
   </p>
   <p>対象の項目：
     <label><input type="checkbox" class="reactSel" value="l" checked> いいね</label>
@@ -163,7 +167,7 @@
       <tbody id="reactBody"></tbody>
     </table>
   </div>
-  <p class="note">割合は、各期間の「いいね（マイリスト・コメント）の増加量 ÷ 再生数の増加量」です。「基準日より前」は、保存されている最初の取得日（その曲が載っている最初の日）から基準日の取得日まで、「基準日以降」は、基準日の取得日から集計の終了日の取得日までです。作品IDをクリックすると、その曲の推移（曲別推移）が開きます。グラフは、表の上位30曲です。</p>
+  <p class="note">割合は、各期間の「いいね（マイリスト・コメント）の増加量 ÷ 再生数の増加量」です。「基準日より前」は、保存されている最初の取得日（その曲が載っている最初の日）から基準日の取得日まで、「基準日以降」は、基準日の取得日から集計の終了日の取得日までです。表の作品IDをクリックすると、その曲の推移（曲別推移）が開きます。曲名をクリックすると、動画のページが開きます。グラフは、表の上位30曲で、棒をクリックすると動画のページが開きます。</p>
 </div>
 
 <script>
@@ -1083,6 +1087,7 @@ const REACT_KEYS = {
   m: ['マイリスト', '#d62728'],
   c: ['コメント', '#2ca02c'],
 };
+const REACT_LOW_MAX = 99;    // 「再生数の増加量が99以下」の上限
 const REACT_SHOW_MAX = 500;  // 表に表示する最大件数
 const REACT_CHART_N = 30;    // グラフに表示する曲数
 
@@ -1106,7 +1111,7 @@ function legacyRows(d) {
 // base: 基準日（'YYYY-MM-DD'）、minV: 再生数の最小増加量、sel: 対象の項目（'l','m','c'の配列）
 // 基準日以前の取得日どうしの期間を「前」、基準日以降の取得日どうしの期間を「後」として、
 // 再生数の増加量に対する各反応の増加量の割合を比べる
-function computeReaction(series, base, minV, sel) {
+function computeReaction(series, base, minV, sel, maxV = Infinity) {
   const results = [];
   let eligible = 0; // 前後とも、再生数の増加量が最小値以上だった曲
   for (const [id, s] of series) {
@@ -1126,6 +1131,7 @@ function computeReaction(series, base, minV, sel) {
       prev = p;
     }
     if (pre.v < minV || post.v < minV) continue;
+    if (pre.v > maxV || post.v > maxV) continue;
     eligible++;
     const rates = {};
     const up = [];
@@ -1154,7 +1160,9 @@ async function renderReact() {
 
   if (!dates.length) { clear(); msg.textContent = 'データがありません'; return; }
   const base = $('reactBase').value;
-  const minV = Math.max(1, Number($('reactMinViews').value) || 1);
+  const lowMode = $('reactViewsLow').checked; // 「再生数の増加量が99以下」を選んでいるか
+  const minV = lowMode ? 1 : Math.max(1, Number($('reactMinViews').value) || 1);
+  const maxV = lowMode ? REACT_LOW_MAX : Infinity;
   const sel = [...document.querySelectorAll('.reactSel')].filter(c => c.checked).map(c => c.value);
   if (!base) { clear(); msg.textContent = '基準日を入力してください。'; return; }
   if (!sel.length) { clear(); msg.textContent = '対象の項目を1つ以上選んでください。'; return; }
@@ -1207,7 +1215,10 @@ async function renderReact() {
   }
   if (token !== reactToken) return;
 
-  const { results, eligible } = computeReaction(series, base, minV, sel);
+  const { results, eligible } = computeReaction(series, base, minV, sel, maxV);
+  const condText = lowMode
+    ? `前後とも${minV}〜${maxV}増えた`
+    : `前後とも${minV.toLocaleString()}以上増えた`;
 
   // 並び替え
   const sortKey = $('reactSort').value;
@@ -1215,7 +1226,7 @@ async function renderReact() {
   else results.sort((a, b) => (b.rates[sortKey][1] - b.rates[sortKey][0]) - (a.rates[sortKey][1] - a.rates[sortKey][0]));
 
   msg.textContent =
-    `${results.length.toLocaleString()}曲が該当（再生数が前後とも${minV.toLocaleString()}以上増えた${eligible.toLocaleString()}曲のうち）` +
+    `${results.length.toLocaleString()}曲が該当（再生数が${condText}${eligible.toLocaleString()}曲のうち）` +
     (results.length > REACT_SHOW_MAX ? `／表は上位${REACT_SHOW_MAX}件を表示` : '');
 
   // 表
@@ -1258,7 +1269,7 @@ async function renderReact() {
   reactChart = new Chart($('reactChart'), {
     type: 'bar',
     data: {
-      labels: top.map(r => r.id),
+      labels: top.map(r => `${r.id}  ${r.title.length > 28 ? r.title.slice(0, 28) + '…' : r.title}`),
       datasets: [
         {
           label: `${REACT_KEYS[gk][0]}率（基準日より前）`,
@@ -1277,7 +1288,7 @@ async function renderReact() {
       animation: false,
       responsive: true,
       maintainAspectRatio: false,
-      interaction: { mode: 'index', intersect: false },
+      interaction: { mode: 'index', axis: 'y', intersect: false },
       plugins: {
         tooltip: {
           callbacks: {
@@ -1294,7 +1305,9 @@ async function renderReact() {
         y: { ticks: { autoSkip: false } },
       },
       onClick: (e, els) => {
-        if (els.length) openSong(top[els[0].index].id);
+        if (!els.length) return;
+        const id = top[els[0].index].id;
+        window.open('https://nico.ms/' + encodeURIComponent(id), '_blank', 'noopener');
       },
     },
   });
@@ -1325,6 +1338,10 @@ async function init() {
   $('songGo').onclick = renderSong;
   for (const id of ['reactBase', 'reactEnd', 'reactMinViews', 'reactSort', 'reactChartMetric']) $(id).onchange = renderReact;
   for (const c of document.querySelectorAll('.reactSel')) c.onchange = renderReact;
+  $('reactViewsMin').onchange = renderReact;
+  $('reactViewsLow').onchange = renderReact;
+  // 最小増加量の数字を変えたら、「最小増加量を指定」を自動で選ぶ
+  $('reactMinViews').onchange = () => { $('reactViewsMin').checked = true; renderReact(); };
   $('reactGo').onclick = renderReact;
   $('historyClear').onclick = () => {
     if (!loadHistory().length) return;
