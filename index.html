@@ -21,6 +21,10 @@
   #historyList { max-height: 160px; overflow-y: auto; border: 1px solid #ddd; padding: 4px 8px; margin: 4px 0 12px; font-size: 14px; }
   #historyList div { padding: 2px 0; }
   #reactChartBox { position: relative; margin-top: 8px; }
+  #ovHistBox { position: relative; height: 420px; }
+  #overallView h2 { font-size: 18px; margin: 28px 0 4px; }
+  #overallView p { margin: 8px 0; }
+  #overallView label { margin-right: 12px; white-space: nowrap; }
   #reactView p { margin: 8px 0; }
   #reactView label { margin-right: 12px; white-space: nowrap; }
   #songView h2 { font-size: 18px; margin: 28px 0 4px; }
@@ -168,6 +172,48 @@
     </table>
   </div>
   <p class="note">割合は、各期間の「いいね（マイリスト・コメント）の増加量 ÷ 再生数の増加量」です。「基準日より前」は、保存されている最初の取得日（その曲が載っている最初の日）から基準日の取得日まで、「基準日以降」は、基準日の取得日から集計の終了日の取得日までです。表の作品IDをクリックすると、その曲の推移（曲別推移）が開きます。曲名をクリックすると、動画のページが開きます。グラフは、表の上位30曲で、棒をクリックすると動画のページが開きます。</p>
+</div>
+
+<!-- 全体 -->
+<div id="overallView" hidden>
+  <p class="note">参加した全動画を対象に、ネタバレ前（初期値は11月23日時点）とネタバレ後（初期値は11月29日時点）の全体の変化を見ます。それぞれ、その日に保存した取得データを使います。</p>
+  <p>
+    <label>ネタバレ前の日 <input type="date" id="ovBefore" value="2026-11-23"></label>
+    <label>ネタバレ後の日 <input type="date" id="ovAfter" value="2026-11-29"></label>
+    <span id="ovMsg"></span>
+  </p>
+
+  <h2>1. 全動画の合計</h2>
+  <div class="wrap">
+    <table>
+      <thead><tr><th></th><th>曲数</th><th>再生数</th><th>いいね数</th><th>マイリスト数</th><th>コメント数</th></tr></thead>
+      <tbody id="ovSumBody"></tbody>
+    </table>
+  </div>
+  <p class="note" id="ovSumNote"></p>
+
+  <h2>2. 再生数のヒストグラム（1000刻み）</h2>
+  <p>
+    <label><input type="checkbox" id="ovHistLog"> 縦軸を対数目盛</label>
+    <label>横軸の上限（再生数） <input type="number" id="ovHistMax" min="1000" step="1000" placeholder="空欄＝全範囲" style="width:120px"></label>
+    <span id="ovHistNote" class="note"></span>
+  </p>
+  <div class="wrap"><div id="ovHistBox"><canvas id="ovHistChart"></canvas></div></div>
+
+  <h2>3. 再生数の箱ひげ図</h2>
+  <p>
+    <label><input type="checkbox" id="ovBoxOut" checked> 外れ値を表示</label>
+    <label><input type="checkbox" id="ovBoxLog"> 縦軸を対数目盛</label>
+    <span id="ovBoxNote" class="note"></span>
+  </p>
+  <svg id="ovBoxSvg" viewBox="0 0 640 480" style="width:100%;max-width:640px;height:auto"></svg>
+  <div class="wrap">
+    <table>
+      <thead><tr><th>項目</th><th id="ovThA">ネタバレ前</th><th id="ovThB">ネタバレ後</th></tr></thead>
+      <tbody id="ovStatBody"></tbody>
+    </table>
+  </div>
+  <p class="note">箱は第1四分位から第3四分位まで、箱の中の線は中央値です。ひげは、箱から「四分位範囲の1.5倍」以内にある、いちばん端のデータまで伸びます。点は、それより外にある値（外れ値）です。</p>
 </div>
 
 <script>
@@ -326,13 +372,14 @@ function applyView() {
   $('graphView').hidden = view !== 'graph';
   $('songView').hidden = view !== 'song';
   $('reactView').hidden = view !== 'react';
-  $('filters').hidden = view === 'song' || view === 'react'; // 曲別推移・リアクション率増加動画では、タブと表示範囲は使わない
+  $('overallView').hidden = view !== 'overall';
+  $('filters').hidden = view === 'song' || view === 'react' || view === 'overall'; // 曲別推移・リアクション率増加動画・全体では、タブと表示範囲は使わない
 }
 
 function renderViews() {
   const box = $('views');
   box.replaceChildren();
-  for (const [key, label] of [['table', '表'], ['graph', 'グラフ'], ['song', '曲別推移'], ['react', 'リアクション率増加動画']]) {
+  for (const [key, label] of [['table', '表'], ['graph', 'グラフ'], ['song', '曲別推移'], ['react', 'リアクション率増加動画'], ['overall', '全体']]) {
     const b = document.createElement('button');
     b.textContent = label;
     if (key === view) b.className = 'active';
@@ -343,6 +390,7 @@ function renderViews() {
       if (view === 'graph') renderGraph();
       if (view === 'song') renderSong();
       if (view === 'react') renderReact();
+      if (view === 'overall') renderOverall();
     };
     box.appendChild(b);
   }
@@ -1313,6 +1361,313 @@ async function renderReact() {
   });
 }
 
+/* ---------- 全体（合計・ヒストグラム・箱ひげ図） ---------- */
+const OV_BIN = 1000;                      // ヒストグラムの階級の幅（再生数）
+const OV_MAX_BINS = 3000;                 // 階級の最大数
+const OV_COLORS = ['#888888', '#d62728']; // ネタバレ前・ネタバレ後の色
+let ov = null;                            // 読み込み済みの2日分: {dA, dB, rowsA, rowsB}
+let ovToken = 0;
+let ovHistChart = null;
+
+const numArr = (rows, key) => rows.map(r => r[key]).filter(v => typeof v === 'number');
+const sumKey = (rows, key) => {
+  let s = 0;
+  for (const r of rows) if (typeof r[key] === 'number') s += r[key];
+  return s;
+};
+
+// 昇順に並べた配列の p 分位点（線形補間）
+function quantile(sorted, p) {
+  const pos = (sorted.length - 1) * p;
+  const lo = Math.floor(pos), hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+// 箱ひげ図の統計量。ひげは、箱から四分位範囲の1.5倍以内にある、いちばん端のデータ
+function boxStats(values) {
+  const a = [...values].sort((x, y) => x - y);
+  const n = a.length;
+  if (!n) return null;
+  const q1 = quantile(a, 0.25), med = quantile(a, 0.5), q3 = quantile(a, 0.75);
+  const iqr = q3 - q1;
+  const lowF = q1 - 1.5 * iqr, highF = q3 + 1.5 * iqr;
+  let wl = null, wh = null;
+  const outliers = [];
+  for (const v of a) {
+    if (v < lowF || v > highF) outliers.push(v);
+    else { if (wl === null) wl = v; wh = v; }
+  }
+  const mean = a.reduce((s, v) => s + v, 0) / n;
+  return { n, min: a[0], q1, med, q3, max: a[n - 1], mean, wl, wh, outliers };
+}
+
+// 再生数を階級ごとに数える。上限を超えた曲は out に数える
+function histCounts(views, nBins) {
+  const c = new Array(nBins).fill(0);
+  let out = 0;
+  for (const v of views) {
+    const i = Math.max(0, Math.floor(v / OV_BIN));
+    if (i < nBins) c[i]++; else out++;
+  }
+  return { c, out };
+}
+
+function niceStep(raw) {
+  const p = 10 ** Math.floor(Math.log10(raw));
+  const f = raw / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
+}
+
+function svgEl(tag, attrs = {}, text) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function clearOverall() {
+  ov = null;
+  $('ovSumBody').replaceChildren();
+  $('ovSumNote').textContent = '';
+  $('ovStatBody').replaceChildren();
+  $('ovHistNote').textContent = '';
+  $('ovBoxNote').textContent = '';
+  $('ovBoxSvg').replaceChildren();
+  if (ovHistChart) { ovHistChart.destroy(); ovHistChart = null; }
+}
+
+async function renderOverall() {
+  const token = ++ovToken;
+  const msg = $('ovMsg');
+  const dA = $('ovBefore').value, dB = $('ovAfter').value;
+  if (!dA || !dB) { clearOverall(); msg.textContent = '日付を入力してください。'; return; }
+  const missing = [dA, dB].filter(d => !dates.includes(d));
+  if (missing.length) {
+    clearOverall();
+    msg.textContent = `${missing.join('、')} の取得データがありません。`;
+    return;
+  }
+
+  msg.textContent = '読み込み中…';
+  const [A, B] = await Promise.all([getData(dA), getData(dB)]);
+  if (token !== ovToken) return;
+
+  const rowsA = A.legacy ? legacyRows(A) : A.rows;
+  const rowsB = B.legacy ? legacyRows(B) : B.rows;
+  ov = { dA, dB, rowsA, rowsB };
+
+  // 全曲のデータになっているかの確認
+  const warns = [];
+  for (const [d, dd, rows] of [[dA, A, rowsA], [dB, B, rowsB]]) {
+    if (dd.legacy) warns.push(`${d} は旧形式（上位のみ保存）のデータのため、全曲の合計・分布ではありません。`);
+    else if (dd.totalCount && rows.length < dd.totalCount) {
+      warns.push(`${d} は該当 ${dd.totalCount.toLocaleString()} 曲のうち ${rows.length.toLocaleString()} 曲しか取得できていません。`);
+    }
+  }
+  msg.textContent = warns.join(' ');
+
+  renderOvSummary();
+  renderOvHist();
+  renderOvBox();
+}
+
+/* 1. 合計の表: 行A（ネタバレ前）と、行B − 行A（ネタバレ後） */
+function renderOvSummary() {
+  const body = $('ovSumBody');
+  body.replaceChildren();
+  if (!ov) return;
+  const keys = ['viewCounter', 'likeCounter', 'mylistCounter', 'commentCounter'];
+  const A = keys.map(k => sumKey(ov.rowsA, k));
+  const B = keys.map(k => sumKey(ov.rowsB, k));
+  const nA = ov.rowsA.length, nB = ov.rowsB.length;
+
+  const trA = document.createElement('tr');
+  const thA = document.createElement('td');
+  thA.textContent = `ネタバレ前（${ov.dA}時点）`;
+  trA.appendChild(thA);
+  trA.appendChild(td(nA.toLocaleString(), 'num'));
+  A.forEach(v => trA.appendChild(td(v.toLocaleString(), 'num')));
+  body.appendChild(trA);
+
+  const trB = document.createElement('tr');
+  const thB = document.createElement('td');
+  thB.textContent = `ネタバレ後（${ov.dB}時点 − ${ov.dA}時点）`;
+  trB.appendChild(thB);
+  trB.appendChild(td(fmtDiff(nB - nA), 'num'));
+  B.forEach((v, i) => trB.appendChild(td(fmtDiff(v - A[i]), 'num')));
+  body.appendChild(trB);
+
+  $('ovSumNote').textContent =
+    `「ネタバレ前」は、${ov.dA}時点の全動画の合計です。「ネタバレ後」の行は、${ov.dB}時点の全動画の合計から、${ov.dA}時点の合計を引いた増加分です。曲数の列も、同じように差を表示しています。`;
+}
+
+/* 2. ヒストグラム: 縦軸が標本数（動画数）、横軸が再生数（1000刻み）。2つの日を1つのグラフに */
+function renderOvHist() {
+  if (ovHistChart) { ovHistChart.destroy(); ovHistChart = null; }
+  if (!ov) return;
+  const viewsA = numArr(ov.rowsA, 'viewCounter');
+  const viewsB = numArr(ov.rowsB, 'viewCounter');
+  let maxV = 0;
+  for (const v of viewsA) if (v > maxV) maxV = v;
+  for (const v of viewsB) if (v > maxV) maxV = v;
+
+  let nBins = Math.floor(maxV / OV_BIN) + 1;
+  const notes = [];
+  const limit = Number($('ovHistMax').value);
+  if (limit > 0) nBins = Math.min(nBins, Math.ceil(limit / OV_BIN));
+  if (nBins > OV_MAX_BINS) {
+    nBins = OV_MAX_BINS;
+    notes.push(`階級が多すぎるため、再生数${(OV_MAX_BINS * OV_BIN).toLocaleString()}未満に限っています。`);
+  }
+
+  const hA = histCounts(viewsA, nBins);
+  const hB = histCounts(viewsB, nBins);
+  if (hA.out || hB.out) {
+    notes.push(`範囲より再生数が多く、含めていない曲：${ov.dA} ${hA.out.toLocaleString()}曲、${ov.dB} ${hB.out.toLocaleString()}曲。`);
+  }
+  $('ovHistNote').textContent = notes.join(' ');
+
+  const useLog = $('ovHistLog').checked;
+  const labels = Array.from({ length: nBins }, (_, i) =>
+    `${(i * OV_BIN).toLocaleString()}〜${((i + 1) * OV_BIN - 1).toLocaleString()}`);
+
+  // 階級が多いときは、横にスクロールできるように、グラフの幅を広げる
+  const box = $('ovHistBox');
+  box.style.width = nBins * 16 > 900 ? (nBins * 16) + 'px' : '100%';
+
+  ovHistChart = new Chart($('ovHistChart'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        { label: `ネタバレ前（${ov.dA}）`, data: hA.c, backgroundColor: OV_COLORS[0] },
+        { label: `ネタバレ後（${ov.dB}）`, data: hB.c, backgroundColor: OV_COLORS[1] },
+      ],
+    },
+    options: {
+      animation: false,
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        tooltip: { callbacks: { title: ctxs => `再生数 ${ctxs[0].label}` } },
+      },
+      scales: {
+        x: { title: { display: true, text: '再生数（1000刻み）' } },
+        y: useLog
+          ? {
+              type: 'logarithmic',
+              min: 0.5,
+              title: { display: true, text: '標本数（動画数）' },
+              ticks: { callback: v => ([1, 10, 100, 1000, 10000].includes(v) ? v.toLocaleString() : '') },
+            }
+          : { beginAtZero: true, title: { display: true, text: '標本数（動画数）' } },
+      },
+    },
+  });
+}
+
+/* 3. 箱ひげ図: 縦軸が再生数、横軸がネタバレ前・ネタバレ後の2つの箱 */
+function renderOvBox() {
+  const svg = $('ovBoxSvg');
+  svg.replaceChildren();
+  const statBody = $('ovStatBody');
+  statBody.replaceChildren();
+  if (!ov) return;
+
+  const showOut = $('ovBoxOut').checked;
+  const useLog = $('ovBoxLog').checked;
+  const items = [
+    { label: 'ネタバレ前', date: ov.dA, st: boxStats(numArr(ov.rowsA, 'viewCounter')), color: OV_COLORS[0] },
+    { label: 'ネタバレ後', date: ov.dB, st: boxStats(numArr(ov.rowsB, 'viewCounter')), color: OV_COLORS[1] },
+  ];
+  $('ovThA').textContent = `ネタバレ前（${ov.dA}）`;
+  $('ovThB').textContent = `ネタバレ後（${ov.dB}）`;
+  if (items.some(i => !i.st)) return;
+
+  // 統計量の表
+  const fmt1 = v => v.toLocaleString(undefined, { maximumFractionDigits: 1 });
+  const statRows = [
+    ['標本数（動画数）', s => s.n.toLocaleString()],
+    ['最小値', s => fmt1(s.min)],
+    ['第1四分位', s => fmt1(s.q1)],
+    ['中央値', s => fmt1(s.med)],
+    ['第3四分位', s => fmt1(s.q3)],
+    ['最大値', s => fmt1(s.max)],
+    ['平均', s => fmt1(s.mean)],
+    ['外れ値の数', s => s.outliers.length.toLocaleString()],
+  ];
+  for (const [name, f] of statRows) {
+    const tr = document.createElement('tr');
+    tr.appendChild(td(name));
+    tr.appendChild(td(f(items[0].st), 'num'));
+    tr.appendChild(td(f(items[1].st), 'num'));
+    statBody.appendChild(tr);
+  }
+
+  // 縦軸の範囲
+  let top = 0, bottom = Infinity;
+  for (const it of items) {
+    top = Math.max(top, showOut ? it.st.max : it.st.wh);
+    bottom = Math.min(bottom, showOut ? it.st.min : it.st.wl);
+  }
+  const W = 640, H = 480, ml = 90, mr = 20, mt = 20, mb = 60;
+  const pw = W - ml - mr, ph = H - mt - mb;
+  let y, ticks = [];
+  if (useLog) {
+    const lo = 10 ** Math.floor(Math.log10(Math.max(1, bottom)));
+    const hi = 10 ** Math.ceil(Math.log10(Math.max(top, lo * 10)));
+    const l0 = Math.log10(lo), l1 = Math.log10(hi);
+    y = v => mt + ph * (1 - (Math.log10(Math.max(v, 1)) - l0) / (l1 - l0));
+    for (let e = l0; e <= l1; e++) ticks.push(10 ** e);
+    $('ovBoxNote').textContent = '対数目盛では、再生数が1未満の値は1として描きます。';
+  } else {
+    const step = niceStep((top || 1) / 5);
+    const t = Math.ceil((top || 1) / step) * step;
+    y = v => mt + ph * (1 - v / t);
+    for (let v = 0; v <= t + step / 1000; v += step) ticks.push(v);
+    $('ovBoxNote').textContent = '';
+  }
+
+  // 目盛り線と軸
+  for (const t of ticks) {
+    svg.appendChild(svgEl('line', { x1: ml, x2: W - mr, y1: y(t), y2: y(t), stroke: '#e3e3e3' }));
+    svg.appendChild(svgEl('text', { x: ml - 8, y: y(t) + 4, 'text-anchor': 'end', 'font-size': 12, fill: '#444' }, t.toLocaleString()));
+  }
+  svg.appendChild(svgEl('line', { x1: ml, x2: ml, y1: mt, y2: mt + ph, stroke: '#333' }));
+  svg.appendChild(svgEl('line', { x1: ml, x2: W - mr, y1: mt + ph, y2: mt + ph, stroke: '#333' }));
+  svg.appendChild(svgEl('text', { x: 18, y: mt + ph / 2, 'text-anchor': 'middle', 'font-size': 13, fill: '#444', transform: `rotate(-90 18 ${mt + ph / 2})` }, '再生数'));
+
+  // 箱ひげ
+  items.forEach((it, i) => {
+    const s = it.st;
+    const cx = ml + (pw * (i + 0.5)) / items.length;
+    const bw = 110;
+    const stroke = '#333';
+    const g = svgEl('g');
+    g.appendChild(svgEl('line', { x1: cx, x2: cx, y1: y(s.wh), y2: y(s.q3), stroke }));
+    g.appendChild(svgEl('line', { x1: cx, x2: cx, y1: y(s.q1), y2: y(s.wl), stroke }));
+    g.appendChild(svgEl('line', { x1: cx - bw / 4, x2: cx + bw / 4, y1: y(s.wh), y2: y(s.wh), stroke }));
+    g.appendChild(svgEl('line', { x1: cx - bw / 4, x2: cx + bw / 4, y1: y(s.wl), y2: y(s.wl), stroke }));
+    g.appendChild(svgEl('rect', {
+      x: cx - bw / 2, y: y(s.q3), width: bw, height: Math.max(1, y(s.q1) - y(s.q3)),
+      fill: it.color, 'fill-opacity': 0.35, stroke,
+    }));
+    g.appendChild(svgEl('line', { x1: cx - bw / 2, x2: cx + bw / 2, y1: y(s.med), y2: y(s.med), stroke: '#000', 'stroke-width': 2 }));
+    if (showOut) {
+      s.outliers.forEach((v, k) => {
+        const jitter = ((k * 7919) % 41) - 20; // 点が縦一列に重ならないよう、少しずらす
+        const c = svgEl('circle', { cx: cx + jitter, cy: y(v), r: 2.2, fill: it.color, 'fill-opacity': 0.6 });
+        c.appendChild(svgEl('title', {}, `再生数 ${v.toLocaleString()}`));
+        g.appendChild(c);
+      });
+    }
+    svg.appendChild(g);
+    svg.appendChild(svgEl('text', { x: cx, y: mt + ph + 22, 'text-anchor': 'middle', 'font-size': 13, fill: '#222' }, it.label));
+    svg.appendChild(svgEl('text', { x: cx, y: mt + ph + 40, 'text-anchor': 'middle', 'font-size': 11, fill: '#666' }, it.date));
+  });
+}
+
 /* ---------- 初期化 ---------- */
 async function init() {
   for (const [key, label] of METRICS) {
@@ -1338,6 +1693,13 @@ async function init() {
   $('songGo').onclick = renderSong;
   for (const id of ['reactBase', 'reactEnd', 'reactMinViews', 'reactSort', 'reactChartMetric']) $(id).onchange = renderReact;
   for (const c of document.querySelectorAll('.reactSel')) c.onchange = renderReact;
+  // 全体: 日付を変えたら読み込み直し。チェックや上限を変えたら、読み込み済みのデータから描き直す
+  $('ovBefore').onchange = renderOverall;
+  $('ovAfter').onchange = renderOverall;
+  $('ovHistLog').onchange = renderOvHist;
+  $('ovHistMax').onchange = renderOvHist;
+  $('ovBoxOut').onchange = renderOvBox;
+  $('ovBoxLog').onchange = renderOvBox;
   $('reactViewsMin').onchange = renderReact;
   $('reactViewsLow').onchange = renderReact;
   // 最小増加量の数字を変えたら、「最小増加量を指定」を自動で選ぶ
