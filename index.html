@@ -20,6 +20,9 @@
   #ratioChartBox { position: relative; height: 340px; margin-top: 8px; }
   #historyList { max-height: 160px; overflow-y: auto; border: 1px solid #ddd; padding: 4px 8px; margin: 4px 0 12px; font-size: 14px; }
   #historyList div { padding: 2px 0; }
+  #reactChartBox { position: relative; margin-top: 8px; }
+  #reactView p { margin: 8px 0; }
+  #reactView label { margin-right: 12px; white-space: nowrap; }
   #songView h2 { font-size: 18px; margin: 28px 0 4px; }
   #lineTip { position: absolute; z-index: 5; background: rgba(0,0,0,.85); color: #fff; padding: 6px 8px;
     border-radius: 4px; font-size: 12px; pointer-events: none; white-space: pre-line; max-width: 380px; }
@@ -108,6 +111,54 @@
       <tbody id="ratioBody"></tbody>
     </table>
   </div>
+</div>
+
+<!-- リアクション率増加動画 -->
+<div id="reactView" hidden>
+  <p class="note">ネタバレ後に、「再生数の増加量に対する、いいね・マイリスト・コメントの増加量の割合」が増えた曲を、全曲から探します。基準日より前の期間と、基準日以降の期間で割合を比べ、選んだ項目のうち、どれか1つでも上がった曲を表示します。</p>
+  <p>
+    <label>基準日 <input type="date" id="reactBase" value="2026-11-24"></label>
+    <label>再生数の最小増加量 <input type="number" id="reactMinViews" value="100" min="1" style="width:80px"></label>
+    <span class="note">（基準日の前・以降のそれぞれの期間での合計。少なすぎると割合が不安定になるため、足りない曲は除きます）</span>
+  </p>
+  <p>対象の項目：
+    <label><input type="checkbox" class="reactSel" value="l" checked> いいね</label>
+    <label><input type="checkbox" class="reactSel" value="m" checked> マイリスト</label>
+    <label><input type="checkbox" class="reactSel" value="c" checked> コメント</label>
+    <span class="note">（選んだ項目のうち、どれか1つでも増えた曲）</span>
+  </p>
+  <p>
+    <label>並び順
+      <select id="reactSort">
+        <option value="postV">基準日以降の再生数の増加量（多い順）</option>
+        <option value="l">いいね率の上昇幅（大きい順）</option>
+        <option value="m">マイリスト率の上昇幅（大きい順）</option>
+        <option value="c">コメント率の上昇幅（大きい順）</option>
+      </select>
+    </label>
+    <label>グラフの項目
+      <select id="reactChartMetric">
+        <option value="l">いいね率</option>
+        <option value="m">マイリスト率</option>
+        <option value="c">コメント率</option>
+      </select>
+    </label>
+    <button id="reactGo" type="button">探す</button>
+    <span id="reactMsg"></span>
+  </p>
+  <div id="reactChartBox"><canvas id="reactChart"></canvas></div>
+  <div class="wrap">
+    <table>
+      <thead><tr>
+        <th>#</th><th>作品ID</th><th>曲名</th>
+        <th>再生数の増加量（基準日より前）</th><th>再生数の増加量（基準日以降）</th>
+        <th>いいね÷再生数（前→後）</th><th>マイリスト÷再生数（前→後）</th><th>コメント÷再生数（前→後）</th>
+        <th>増えた項目</th>
+      </tr></thead>
+      <tbody id="reactBody"></tbody>
+    </table>
+  </div>
+  <p class="note">割合は、期間内の「いいね（マイリスト・コメント）の増加量の合計 ÷ 再生数の増加量の合計」です。「基準日より前」は、基準日以前の取得日どうしの期間、「基準日以降」は、基準日以降の取得日どうしの期間です。作品IDをクリックすると、その曲の推移（曲別推移）が開きます。グラフは、表の上位30曲です。</p>
 </div>
 
 <script>
@@ -265,13 +316,14 @@ function applyView() {
   $('tableView').hidden = view !== 'table';
   $('graphView').hidden = view !== 'graph';
   $('songView').hidden = view !== 'song';
-  $('filters').hidden = view === 'song'; // 曲別推移では、タブと表示範囲は使わない
+  $('reactView').hidden = view !== 'react';
+  $('filters').hidden = view === 'song' || view === 'react'; // 曲別推移・リアクション率増加動画では、タブと表示範囲は使わない
 }
 
 function renderViews() {
   const box = $('views');
   box.replaceChildren();
-  for (const [key, label] of [['table', '表'], ['graph', 'グラフ'], ['song', '曲別推移']]) {
+  for (const [key, label] of [['table', '表'], ['graph', 'グラフ'], ['song', '曲別推移'], ['react', 'リアクション率増加動画']]) {
     const b = document.createElement('button');
     b.textContent = label;
     if (key === view) b.className = 'active';
@@ -281,6 +333,7 @@ function renderViews() {
       renderViews();
       if (view === 'graph') renderGraph();
       if (view === 'song') renderSong();
+      if (view === 'react') renderReact();
     };
     box.appendChild(b);
   }
@@ -1017,6 +1070,216 @@ function renderRatio() {
   });
 }
 
+/* ---------- リアクション率増加動画 ---------- */
+let reactToken = 0;
+let reactChart = null;
+const REACT_KEYS = {
+  l: ['いいね', '#ff7f0e'],
+  m: ['マイリスト', '#d62728'],
+  c: ['コメント', '#2ca02c'],
+};
+const REACT_SHOW_MAX = 500;  // 表に表示する最大件数
+const REACT_CHART_N = 30;    // グラフに表示する曲数
+
+const fmtRate = (pre, post) => {
+  const d = post - pre;
+  return `${pre.toFixed(2)}% → ${post.toFixed(2)}%（${d >= 0 ? '+' : ''}${d.toFixed(2)}pt）`;
+};
+
+// 旧形式の日の、載っている全曲（重複なし）
+function legacyRows(d) {
+  if (d.allRows) return d.allRows;
+  const seen = new Map();
+  for (const list of Object.values(d.lists)) {
+    for (const r of list) if (!seen.has(r.contentId)) seen.set(r.contentId, r);
+  }
+  d.allRows = [...seen.values()];
+  return d.allRows;
+}
+
+// series: Map(作品ID -> {title, pts: 古い順の [{date, v, l, m, c}]})
+// base: 基準日（'YYYY-MM-DD'）、minV: 再生数の最小増加量、sel: 対象の項目（'l','m','c'の配列）
+// 基準日以前の取得日どうしの期間を「前」、基準日以降の取得日どうしの期間を「後」として、
+// 再生数の増加量に対する各反応の増加量の割合を比べる
+function computeReaction(series, base, minV, sel) {
+  const results = [];
+  let eligible = 0; // 前後とも、再生数の増加量が最小値以上だった曲
+  for (const [id, s] of series) {
+    const pre = { v: 0, l: 0, m: 0, c: 0 };
+    const post = { v: 0, l: 0, m: 0, c: 0 };
+    let prev = null;
+    for (const p of s.pts) {
+      if (prev) {
+        const t = p.date <= base ? pre : (prev.date >= base ? post : null);
+        if (t) {
+          t.v += p.v - prev.v;
+          t.l += p.l - prev.l;
+          t.m += p.m - prev.m;
+          t.c += p.c - prev.c;
+        }
+      }
+      prev = p;
+    }
+    if (pre.v < minV || post.v < minV) continue;
+    eligible++;
+    const rates = {};
+    const up = [];
+    for (const k of ['l', 'm', 'c']) {
+      const a = (pre[k] / pre.v) * 100;
+      const b = (post[k] / post.v) * 100;
+      rates[k] = [a, b];
+      if (sel.includes(k) && b > a) up.push(k);
+    }
+    if (!up.length) continue;
+    results.push({ id, title: s.title, preV: pre.v, postV: post.v, rates, up });
+  }
+  return { results, eligible };
+}
+
+async function renderReact() {
+  const token = ++reactToken;
+  const msg = $('reactMsg');
+  const body = $('reactBody');
+  const clear = () => {
+    body.replaceChildren();
+    if (reactChart) { reactChart.destroy(); reactChart = null; }
+    $('reactChartBox').style.height = '0px';
+  };
+
+  if (!dates.length) { clear(); msg.textContent = 'データがありません'; return; }
+  const base = $('reactBase').value;
+  const minV = Math.max(1, Number($('reactMinViews').value) || 1);
+  const sel = [...document.querySelectorAll('.reactSel')].filter(c => c.checked).map(c => c.value);
+  if (!base) { clear(); msg.textContent = '基準日を入力してください。'; return; }
+  if (!sel.length) { clear(); msg.textContent = '対象の項目を1つ以上選んでください。'; return; }
+
+  const asc = [...dates].sort();
+  const nPre = asc.filter(x => x <= base).length;
+  const nPost = asc.filter(x => x >= base).length;
+  if (nPre < 2 || nPost < 2) {
+    clear();
+    msg.textContent = `基準日（${base}）の前後に、それぞれ2日分以上の取得データが必要です（基準日以前 ${nPre}日分、基準日以降 ${nPost}日分）。`;
+    return;
+  }
+
+  // 全日分のデータを4日ずつ読み込む
+  let n = 0;
+  for (let i = 0; i < asc.length; i += 4) {
+    msg.textContent = `読み込み中… ${n}/${asc.length}日`;
+    const batch = asc.slice(i, i + 4);
+    await Promise.all(batch.map(getData));
+    n += batch.length;
+    if (token !== reactToken) return;
+  }
+
+  // 曲ごとの推移を作る
+  const series = new Map();
+  for (const date of asc) {
+    const d = await getData(date);
+    const rows = d.legacy ? legacyRows(d) : d.rows;
+    for (const r of rows) {
+      if (r.viewCounter == null || r.likeCounter == null || r.mylistCounter == null || r.commentCounter == null) continue;
+      let s = series.get(r.contentId);
+      if (!s) { s = { title: r.title, pts: [] }; series.set(r.contentId, s); }
+      s.title = r.title;
+      s.pts.push({ date, v: r.viewCounter, l: r.likeCounter, m: r.mylistCounter, c: r.commentCounter });
+    }
+  }
+  if (token !== reactToken) return;
+
+  const { results, eligible } = computeReaction(series, base, minV, sel);
+
+  // 並び替え
+  const sortKey = $('reactSort').value;
+  if (sortKey === 'postV') results.sort((a, b) => b.postV - a.postV);
+  else results.sort((a, b) => (b.rates[sortKey][1] - b.rates[sortKey][0]) - (a.rates[sortKey][1] - a.rates[sortKey][0]));
+
+  msg.textContent =
+    `${results.length.toLocaleString()}曲が該当（再生数が前後とも${minV.toLocaleString()}以上増えた${eligible.toLocaleString()}曲のうち）` +
+    (results.length > REACT_SHOW_MAX ? `／表は上位${REACT_SHOW_MAX}件を表示` : '');
+
+  // 表
+  body.replaceChildren();
+  results.slice(0, REACT_SHOW_MAX).forEach((r, i) => {
+    const tr = document.createElement('tr');
+    tr.appendChild(td(i + 1, 'num'));
+
+    const idCell = document.createElement('td');
+    const ia = document.createElement('a');
+    ia.href = '#';
+    ia.title = 'この曲の推移を見る';
+    ia.textContent = r.id;
+    ia.onclick = e => { e.preventDefault(); openSong(r.id); };
+    idCell.appendChild(ia);
+    tr.appendChild(idCell);
+
+    const t = document.createElement('td');
+    const a = document.createElement('a');
+    a.href = 'https://nico.ms/' + encodeURIComponent(r.id);
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.textContent = r.title;
+    t.appendChild(a);
+    tr.appendChild(t);
+
+    tr.appendChild(td(fmtNum(r.preV), 'num'));
+    tr.appendChild(td(fmtNum(r.postV), 'num'));
+    for (const k of ['l', 'm', 'c']) tr.appendChild(td(fmtRate(r.rates[k][0], r.rates[k][1]), 'num'));
+    tr.appendChild(td(r.up.map(k => REACT_KEYS[k][0]).join('・')));
+    body.appendChild(tr);
+  });
+
+  // グラフ（表の上位30曲。選んだ項目の、基準日の前後の割合を横棒で比べる）
+  if (reactChart) { reactChart.destroy(); reactChart = null; }
+  const top = results.slice(0, REACT_CHART_N);
+  if (!top.length) { $('reactChartBox').style.height = '0px'; return; }
+  const gk = $('reactChartMetric').value;
+  $('reactChartBox').style.height = (top.length * 28 + 90) + 'px';
+  reactChart = new Chart($('reactChart'), {
+    type: 'bar',
+    data: {
+      labels: top.map(r => r.id),
+      datasets: [
+        {
+          label: `${REACT_KEYS[gk][0]}率（基準日より前）`,
+          data: top.map(r => r.rates[gk][0]),
+          backgroundColor: '#aaaaaa',
+        },
+        {
+          label: `${REACT_KEYS[gk][0]}率（基準日以降）`,
+          data: top.map(r => r.rates[gk][1]),
+          backgroundColor: REACT_KEYS[gk][1],
+        },
+      ],
+    },
+    options: {
+      indexAxis: 'y',
+      animation: false,
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        tooltip: {
+          callbacks: {
+            title: ctxs => {
+              const r = top[ctxs[0].dataIndex];
+              return `${r.id} ${r.title}`;
+            },
+            label: c => `${c.dataset.label}: ${c.parsed.x.toFixed(2)}%`,
+          },
+        },
+      },
+      scales: {
+        x: { title: { display: true, text: '再生数の増加量に対する割合（%）' } },
+        y: { ticks: { autoSkip: false } },
+      },
+      onClick: (e, els) => {
+        if (els.length) openSong(top[els[0].index].id);
+      },
+    },
+  });
+}
+
 /* ---------- 初期化 ---------- */
 async function init() {
   for (const [key, label] of METRICS) {
@@ -1040,6 +1303,9 @@ async function init() {
     $('songMetrics').appendChild(l);
   }
   $('songGo').onclick = renderSong;
+  for (const id of ['reactBase', 'reactMinViews', 'reactSort', 'reactChartMetric']) $(id).onchange = renderReact;
+  for (const c of document.querySelectorAll('.reactSel')) c.onchange = renderReact;
+  $('reactGo').onclick = renderReact;
   $('historyClear').onclick = () => {
     if (!loadHistory().length) return;
     if (confirm('検索履歴をすべて消しますか？')) {
