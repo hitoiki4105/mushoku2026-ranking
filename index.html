@@ -115,9 +115,13 @@
 
 <!-- リアクション率増加動画 -->
 <div id="reactView" hidden>
-  <p class="note">ネタバレ後に、「再生数の増加量に対する、いいね・マイリスト・コメントの増加量の割合」が増えた曲を、全曲から探します。基準日より前の期間と、基準日以降の期間で割合を比べ、選んだ項目のうち、どれか1つでも上がった曲を表示します。</p>
+  <p class="note">ネタバレ後に、「再生数の増加量に対する、いいね・マイリスト・コメントの増加量の割合」が増えた曲を、全曲から探します。基準日（初期値は11月24日）の取得データを境に、次の2つの期間を比べます。<br>
+    ・基準日より前の期間：保存されている最初の取得日 〜 基準日の取得日（増加量は、基準日の値 − 最初の取得日の値）<br>
+    ・基準日以降の期間：基準日の取得日 〜 集計の終了日の取得日（増加量は、終了日の値 − 基準日の値）<br>
+    それぞれの期間で「いいね（マイリスト・コメント）の増加量 ÷ 再生数の増加量」を出し、期間全体で比べて、選んだ項目のうち、どれか1つでも後の期間の割合が高かった曲を表示します（1日だけ高かった曲ではありません）。集計の終了日より後に取得したデータは、この分析に使いません。</p>
   <p>
     <label>基準日 <input type="date" id="reactBase" value="2026-11-24"></label>
+    <label>集計の終了日 <input type="date" id="reactEnd" value="2026-11-29"></label>
     <label>再生数の最小増加量 <input type="number" id="reactMinViews" value="100" min="1" style="width:80px"></label>
     <span class="note">（基準日の前・以降のそれぞれの期間での合計。少なすぎると割合が不安定になるため、足りない曲は除きます）</span>
   </p>
@@ -146,6 +150,7 @@
     <button id="reactGo" type="button">探す</button>
     <span id="reactMsg"></span>
   </p>
+  <p id="reactPeriod" class="note"></p>
   <div id="reactChartBox"><canvas id="reactChart"></canvas></div>
   <div class="wrap">
     <table>
@@ -158,7 +163,7 @@
       <tbody id="reactBody"></tbody>
     </table>
   </div>
-  <p class="note">割合は、期間内の「いいね（マイリスト・コメント）の増加量の合計 ÷ 再生数の増加量の合計」です。「基準日より前」は、基準日以前の取得日どうしの期間、「基準日以降」は、基準日以降の取得日どうしの期間です。作品IDをクリックすると、その曲の推移（曲別推移）が開きます。グラフは、表の上位30曲です。</p>
+  <p class="note">割合は、各期間の「いいね（マイリスト・コメント）の増加量 ÷ 再生数の増加量」です。「基準日より前」は、保存されている最初の取得日（その曲が載っている最初の日）から基準日の取得日まで、「基準日以降」は、基準日の取得日から集計の終了日の取得日までです。作品IDをクリックすると、その曲の推移（曲別推移）が開きます。グラフは、表の上位30曲です。</p>
 </div>
 
 <script>
@@ -1144,6 +1149,7 @@ async function renderReact() {
     body.replaceChildren();
     if (reactChart) { reactChart.destroy(); reactChart = null; }
     $('reactChartBox').style.height = '0px';
+    $('reactPeriod').textContent = '';
   };
 
   if (!dates.length) { clear(); msg.textContent = 'データがありません'; return; }
@@ -1153,14 +1159,28 @@ async function renderReact() {
   if (!base) { clear(); msg.textContent = '基準日を入力してください。'; return; }
   if (!sel.length) { clear(); msg.textContent = '対象の項目を1つ以上選んでください。'; return; }
 
-  const asc = [...dates].sort();
+  const end = $('reactEnd').value;
+  if (!end) { clear(); msg.textContent = '集計の終了日を入力してください。'; return; }
+  if (end < base) { clear(); msg.textContent = '集計の終了日は、基準日と同じ日か、それより後にしてください。'; return; }
+
+  // 集計の終了日より後に取得したデータは、読み込まず、分析にも使わない
+  const asc = [...dates].sort().filter(x => x <= end);
   const nPre = asc.filter(x => x <= base).length;
   const nPost = asc.filter(x => x >= base).length;
   if (nPre < 2 || nPost < 2) {
     clear();
-    msg.textContent = `基準日（${base}）の前後に、それぞれ2日分以上の取得データが必要です（基準日以前 ${nPre}日分、基準日以降 ${nPost}日分）。`;
+    msg.textContent = `基準日（${base}）の前後に、それぞれ2日分以上の取得データが必要です（基準日以前 ${nPre}日分、基準日以降 ${nPost}日分。集計の終了日は ${end}）。`;
     return;
   }
+
+  // 実際に比べている期間を表示する
+  const preStart = asc[0];
+  const preEnd = [...asc].reverse().find(x => x <= base);
+  const postStart = asc.find(x => x >= base);
+  const postEnd = asc[asc.length - 1];
+  $('reactPeriod').textContent =
+    `比べている期間：基準日より前＝${preStart} → ${preEnd}／基準日以降＝${postStart} → ${postEnd}` +
+    (preEnd !== base || postStart !== base ? '（基準日の取得データがないため、近い取得日で区切っています）' : '');
 
   // 全日分のデータを4日ずつ読み込む
   let n = 0;
@@ -1303,7 +1323,7 @@ async function init() {
     $('songMetrics').appendChild(l);
   }
   $('songGo').onclick = renderSong;
-  for (const id of ['reactBase', 'reactMinViews', 'reactSort', 'reactChartMetric']) $(id).onchange = renderReact;
+  for (const id of ['reactBase', 'reactEnd', 'reactMinViews', 'reactSort', 'reactChartMetric']) $(id).onchange = renderReact;
   for (const c of document.querySelectorAll('.reactSel')) c.onchange = renderReact;
   $('reactGo').onclick = renderReact;
   $('historyClear').onclick = () => {
