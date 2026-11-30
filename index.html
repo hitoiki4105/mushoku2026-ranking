@@ -209,6 +209,7 @@
     <label>横軸の上限（再生数） <input type="number" id="ovHistMax" min="1000" step="1000" placeholder="空欄＝全範囲" style="width:120px"></label>
     <span id="ovHistNote" class="note"></span>
   </p>
+  <p class="note">横軸の1目盛（再生数の階級）に、ネタバレ前・ネタバレ後・その差（ネタバレ後 − ネタバレ前）の3本の棒が並びます。差は、その階級の動画数が、ネタバレ後に何本増えたか（マイナスは減ったか）を表します。</p>
   <div class="wrap"><div id="ovHistBox"><canvas id="ovHistChart"></canvas></div></div>
 
   <h2>3. 再生数の箱ひげ図</h2>
@@ -1564,12 +1565,18 @@ function renderOvHist() {
   $('ovHistNote').textContent = notes.join(' ');
 
   const useLog = $('ovHistLog').checked;
+  // 階級ごとの差（ネタバレ後の標本数 − ネタバレ前の標本数）。対数目盛では、0以下は描けないので表示しない
+  const diff = hB.c.map((v, i) => v - hA.c[i]);
+  const diffData = useLog ? diff.map(d => (d > 0 ? d : null)) : diff;
+  if (useLog) {
+    $('ovHistNote').textContent += ' 対数目盛では、「ネタバレ後 − ネタバレ前」が0以下の階級の棒は表示されません。';
+  }
   const labels = Array.from({ length: nBins }, (_, i) =>
     `${(i * OV_BIN).toLocaleString()}〜${((i + 1) * OV_BIN - 1).toLocaleString()}`);
 
   // 階級が多いときは、横にスクロールできるように、グラフの幅を広げる
   const box = $('ovHistBox');
-  box.style.width = nBins * 16 > 900 ? (nBins * 16) + 'px' : '100%';
+  box.style.width = nBins * 24 > 900 ? (nBins * 24) + 'px' : '100%';
 
   ovHistChart = new Chart($('ovHistChart'), {
     type: 'bar',
@@ -1578,6 +1585,7 @@ function renderOvHist() {
       datasets: [
         { label: `ネタバレ前（${ov.dA}）`, data: hA.c, backgroundColor: OV_COLORS[0] },
         { label: `ネタバレ後（${ov.dB}）`, data: hB.c, backgroundColor: OV_COLORS[1] },
+        { label: `ネタバレ後 − ネタバレ前（${ov.dB} − ${ov.dA}）`, data: diffData, backgroundColor: '#1f77b4', isDiff: true },
       ],
     },
     options: {
@@ -1586,7 +1594,16 @@ function renderOvHist() {
       maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
       plugins: {
-        tooltip: { callbacks: { title: ctxs => `再生数 ${ctxs[0].label}` } },
+        tooltip: {
+          callbacks: {
+            title: ctxs => `再生数 ${ctxs[0].label}`,
+            label: c => {
+              if (c.parsed.y == null) return `${c.dataset.label}: —`;
+              const v = c.dataset.isDiff ? fmtDiff(c.parsed.y) : c.parsed.y.toLocaleString();
+              return `${c.dataset.label}: ${v}`;
+            },
+          },
+        },
       },
       scales: {
         x: { title: { display: true, text: '再生数（1000刻み）' } },
