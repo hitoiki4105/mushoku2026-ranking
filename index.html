@@ -209,7 +209,11 @@
     <label>横軸の上限（再生数） <input type="number" id="ovHistMax" min="1000" step="1000" placeholder="空欄＝全範囲" style="width:120px"></label>
     <span id="ovHistNote" class="note"></span>
   </p>
-  <p class="note">横軸の1目盛（再生数の階級）に、ネタバレ前・ネタバレ後・その差（ネタバレ後 − ネタバレ前）の3本の棒が並びます。差は、その階級の動画数が、ネタバレ後に何本増えたか（マイナスは減ったか）を表します。</p>
+  <p class="note">横軸の1目盛（1000刻みの階級）に、3本の棒が並びます。縦軸は、どれも動画の本数です。<br>
+    ・灰色：ネタバレ前の再生数が、その階級に入る動画の本数<br>
+    ・赤：ネタバレ後の再生数が、その階級に入る動画の本数<br>
+    ・青：動画ごとに「ネタバレ後の再生数 − ネタバレ前の再生数」を出し、その差が、その階級に入る動画の本数（再生数の差の分布）<br>
+    青い棒は、両方の日に載っている動画だけが対象です。</p>
   <div class="wrap"><div id="ovHistBox"><canvas id="ovHistChart"></canvas></div></div>
 
   <h2>3. 再生数の箱ひげ図</h2>
@@ -1565,12 +1569,31 @@ function renderOvHist() {
   $('ovHistNote').textContent = notes.join(' ');
 
   const useLog = $('ovHistLog').checked;
-  // 階級ごとの差（ネタバレ後の標本数 − ネタバレ前の標本数）。対数目盛では、0以下は描けないので表示しない
-  const diff = hB.c.map((v, i) => v - hA.c[i]);
-  const diffData = useLog ? diff.map(d => (d > 0 ? d : null)) : diff;
-  if (useLog) {
-    $('ovHistNote').textContent += ' 対数目盛では、「ネタバレ後 − ネタバレ前」が0以下の階級の棒は表示されません。';
+  // 動画ごとの再生数の差（ネタバレ後の再生数 − ネタバレ前の再生数）の分布。
+  // 両方の日に載っている動画だけが対象。同じ1000刻みの階級に、その差が入る動画数を数える
+  const viewA = new Map();
+  for (const r of ov.rowsA) if (typeof r.viewCounter === 'number') viewA.set(r.contentId, r.viewCounter);
+  const diffs = [];
+  const seenB = new Set();
+  let neg = 0, onlyB = 0;
+  for (const r of ov.rowsB) {
+    if (typeof r.viewCounter !== 'number') continue;
+    seenB.add(r.contentId);
+    if (!viewA.has(r.contentId)) { onlyB++; continue; }
+    const d = r.viewCounter - viewA.get(r.contentId);
+    if (d < 0) neg++; else diffs.push(d);
   }
+  let onlyA = 0;
+  for (const id of viewA.keys()) if (!seenB.has(id)) onlyA++;
+  const hD = histCounts(diffs, nBins);
+
+  let extra = ` 3本目（再生数の差）の対象は、両方の日に載っている${(diffs.length + neg).toLocaleString()}曲です。`;
+  if (neg) extra += ` 再生数が減った${neg.toLocaleString()}曲は含めていません。`;
+  if (onlyA || onlyB) {
+    extra += ` 片方の日にしか載っていない曲（${ov.dA}のみ ${onlyA.toLocaleString()}曲、${ov.dB}のみ ${onlyB.toLocaleString()}曲）は含めていません。`;
+  }
+  if (hD.out) extra += ` 差が範囲より大きい${hD.out.toLocaleString()}曲は含めていません。`;
+  $('ovHistNote').textContent += extra;
   const labels = Array.from({ length: nBins }, (_, i) =>
     `${(i * OV_BIN).toLocaleString()}〜${((i + 1) * OV_BIN - 1).toLocaleString()}`);
 
@@ -1583,9 +1606,9 @@ function renderOvHist() {
     data: {
       labels,
       datasets: [
-        { label: `ネタバレ前（${ov.dA}）`, data: hA.c, backgroundColor: OV_COLORS[0] },
-        { label: `ネタバレ後（${ov.dB}）`, data: hB.c, backgroundColor: OV_COLORS[1] },
-        { label: `ネタバレ後 − ネタバレ前（${ov.dB} − ${ov.dA}）`, data: diffData, backgroundColor: '#1f77b4', isDiff: true },
+        { label: `ネタバレ前の再生数（${ov.dA}）`, data: hA.c, backgroundColor: OV_COLORS[0] },
+        { label: `ネタバレ後の再生数（${ov.dB}）`, data: hB.c, backgroundColor: OV_COLORS[1] },
+        { label: `再生数の差：ネタバレ後 − ネタバレ前（${ov.dB} − ${ov.dA}）`, data: hD.c, backgroundColor: '#1f77b4' },
       ],
     },
     options: {
@@ -1596,17 +1619,13 @@ function renderOvHist() {
       plugins: {
         tooltip: {
           callbacks: {
-            title: ctxs => `再生数 ${ctxs[0].label}`,
-            label: c => {
-              if (c.parsed.y == null) return `${c.dataset.label}: —`;
-              const v = c.dataset.isDiff ? fmtDiff(c.parsed.y) : c.parsed.y.toLocaleString();
-              return `${c.dataset.label}: ${v}`;
-            },
+            title: ctxs => `階級 ${ctxs[0].label}`,
+            label: c => `${c.dataset.label}: ${c.parsed.y == null ? '—' : c.parsed.y.toLocaleString()}本`,
           },
         },
       },
       scales: {
-        x: { title: { display: true, text: '再生数（1000刻み）' } },
+        x: { title: { display: true, text: '再生数（ネタバレ前・ネタバレ後の棒）／再生数の差（3本目の棒）　1000刻み' } },
         y: useLog
           ? {
               type: 'logarithmic',
