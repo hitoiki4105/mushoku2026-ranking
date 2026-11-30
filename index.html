@@ -24,6 +24,8 @@
   #ovHistBox { position: relative; height: 420px; }
   #overallView h2 { font-size: 18px; margin: 28px 0 4px; }
   #overallView p { margin: 8px 0; }
+  #overallView h3 { font-size: 15px; margin: 20px 0 4px; }
+  tr.ovRef td { color: #777; font-size: 13px; }
   #overallView label { margin-right: 12px; white-space: nowrap; }
   #reactView p { margin: 8px 0; }
   #reactView label { margin-right: 12px; white-space: nowrap; }
@@ -191,6 +193,15 @@
     </table>
   </div>
   <p class="note" id="ovSumNote"></p>
+
+  <h3>再生数に対する割合</h3>
+  <div class="wrap">
+    <table>
+      <thead><tr><th></th><th>再生数</th><th>いいね数</th><th>マイリスト数</th><th>コメント数</th></tr></thead>
+      <tbody id="ovRatioBody"></tbody>
+    </table>
+  </div>
+  <p class="note" id="ovRatioNote"></p>
 
   <h2>2. 再生数のヒストグラム（1000刻み）</h2>
   <p>
@@ -1429,6 +1440,8 @@ function clearOverall() {
   ov = null;
   $('ovSumBody').replaceChildren();
   $('ovSumNote').textContent = '';
+  $('ovRatioBody').replaceChildren();
+  $('ovRatioNote').textContent = '';
   $('ovStatBody').replaceChildren();
   $('ovHistNote').textContent = '';
   $('ovBoxNote').textContent = '';
@@ -1499,6 +1512,29 @@ function renderOvSummary() {
 
   $('ovSumNote').textContent =
     `「ネタバレ前」は、${ov.dA}時点の全動画の合計です。「ネタバレ後」の行は、${ov.dB}時点の全動画の合計から、${ov.dA}時点の合計を引いた増加分です。曲数の列も、同じように差を表示しています。`;
+
+  // 再生数に対する割合（同じ行の再生数で割る）
+  const diffs = B.map((v, i) => v - A[i]);
+  const ratio = (arr) => arr.map(v => (arr[0] > 0 ? (v / arr[0]) * 100 : null));
+  const fmtP = p => (p == null ? '—' : p.toFixed(2) + '%');
+  const ratioRows = [
+    [`ネタバレ前（${ov.dA}時点の合計での割合）`, ratio(A), false],
+    [`ネタバレ後（増加分の割合：増加したいいね数などを、増加した再生数で割った値）`, ratio(diffs), false],
+    [`参考：${ov.dB}時点の合計での割合`, ratio(B), true],
+  ];
+  const rbody = $('ovRatioBody');
+  rbody.replaceChildren();
+  for (const [name, vals, isRef] of ratioRows) {
+    const tr = document.createElement('tr');
+    if (isRef) tr.className = 'ovRef';
+    tr.appendChild(td(name));
+    vals.forEach(p => tr.appendChild(td(fmtP(p), 'num')));
+    rbody.appendChild(tr);
+  }
+  $('ovRatioNote').textContent =
+    '各行の数値を、同じ行の再生数で割った割合です（再生数どうしの割合は100%です）。「ネタバレ前」は、' + ov.dA +
+    '時点の合計で見た割合、「ネタバレ後」は、上の表の「ネタバレ後」の行（増加分）で見た割合です。' +
+    '灰色の「参考」の行は、' + ov.dB + '時点の合計で見た割合です。割合が計算できないときは「—」と表示します。';
 }
 
 /* 2. ヒストグラム: 縦軸が標本数（動画数）、横軸が再生数（1000刻み）。2つの日を1つのグラフに */
