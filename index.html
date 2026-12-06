@@ -27,6 +27,7 @@
   #overallView h3 { font-size: 15px; margin: 20px 0 4px; }
   tr.ovRef td { color: #777; font-size: 13px; }
   tr.ovMain td { font-size: 18px; font-weight: bold; }
+  tr.ovSub td { font-weight: bold; }
   #overallView label { margin-right: 12px; white-space: nowrap; }
   #reactView p { margin: 8px 0; }
   #reactView label { margin-right: 12px; white-space: nowrap; }
@@ -1858,6 +1859,11 @@ function renderOvBigDiff() {
   };
   const L = n => n.toLocaleString();
 
+  // 全ての動画の合計（1. の表と同じ値）。割合の分母に使う
+  const totalA = sumKey(ov.rowsA, 'viewCounter');
+  const totalDiff = sumKey(ov.rowsB, 'viewCounter') - totalA;
+  const pct = (num, den) => (den > 0 ? ((num / den) * 100).toFixed(2) + '%' : '—');
+
   $('ovBigH1').textContent = `ネタバレ後の再生数が${L(tAfter)}以上の動画`;
   addRows($('ovBigBody'), [
     [`再生数の差の合計（ネタバレ後の再生数が${L(tAfter)}以上の動画）`, fmtDiff(sumBofAfter - sumAofAfter), 'ovMain'],
@@ -1865,6 +1871,8 @@ function renderOvBigDiff() {
     ['うち、ネタバレ前の日にも載っている動画の数（差の計算の対象）', L(nAfterBoth) + '本', ''],
     ['それらのネタバレ前の再生数の合計', L(sumAofAfter), ''],
     ['それらのネタバレ後の再生数の合計', L(sumBofAfter), ''],
+    ['全ての動画の再生数の差の合計（ネタバレ後 − ネタバレ前。1. の表の「ネタバレ後」の行と同じ）', fmtDiff(totalDiff), ''],
+    [`ネタバレ後の再生数が${L(tAfter)}以上の動画の再生数の差の合計が、全ての動画の再生数の差の合計に占める割合`, pct(sumBofAfter - sumAofAfter, totalDiff), 'ovSub'],
   ]);
 
   $('ovBigH2').textContent = `ネタバレ前の再生数が${L(tBefore)}以上の動画`;
@@ -1873,6 +1881,8 @@ function renderOvBigDiff() {
     [`ネタバレ前の再生数が${L(tBefore)}以上の動画の数`, L(nBefore) + '本', ''],
     ['うち、ネタバレ後の日にも載っている動画の数', L(nBeforeBoth) + '本', ''],
     ['それらのネタバレ後の再生数の合計', L(sumBofBefore), ''],
+    ['ネタバレ前の全ての動画の再生数の合計（1. の表の「ネタバレ前」の行と同じ）', L(totalA), ''],
+    [`ネタバレ前の再生数が${L(tBefore)}以上の動画のネタバレ前の再生数の合計が、ネタバレ前の全ての動画の再生数の合計に対する割合`, pct(sumAofBefore, totalA), 'ovSub'],
   ]);
 
   // 参考：箱ひげ図の外れ値の基準
@@ -1923,6 +1933,7 @@ function renderOvBigDiff() {
   $('ovBigNote').textContent =
     `外れ値となった動画：ネタバレ前の再生数が${L(tBefore)}以上、または、ネタバレ後の再生数が${L(tAfter)}以上の動画（一覧の「外れ値」の列に、どちらで該当したかを「前」「後」で表示します）。` +
     '「差」は、ネタバレ後の再生数 − ネタバレ前の再生数で、差の計算には、両方の日に載っている動画だけを使います。' +
+    '割合の分母は、1. の表の全動画の合計（片方の日にしか載っていない動画も含む）です。そのため、差の合計の割合は、100%を超えることがあります。' +
     (items.length > OV_LIST_MAX ? ` 一覧は、ネタバレ後の再生数が多い順に${L(OV_LIST_MAX)}件まで表示しています（該当は${L(items.length)}本）。` : '');
 }
 
