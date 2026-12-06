@@ -28,6 +28,8 @@
   tr.ovRef td { color: #777; font-size: 13px; }
   tr.ovMain td { font-size: 18px; font-weight: bold; }
   tr.ovSub td { font-weight: bold; }
+  details.ovDetails { margin: 16px 0; }
+  details.ovDetails > summary { cursor: pointer; font-weight: bold; font-size: 15px; padding: 4px 0; }
   #overallView label { margin-right: 12px; white-space: nowrap; }
   #reactView p { margin: 8px 0; }
   #reactView label { margin-right: 12px; white-space: nowrap; }
@@ -262,14 +264,53 @@
     </table>
   </div>
 
-  <h3>対象の動画の一覧（ネタバレ前後それぞれの再生数）</h3>
+  <details class="ovDetails">
+    <summary>対象の動画の一覧（ネタバレ前後それぞれの再生数）をひらく</summary>
+    <div class="wrap">
+      <table>
+        <thead><tr><th>作品ID</th><th>曲名</th><th>ネタバレ前の再生数</th><th>ネタバレ後の再生数</th><th>差（後 − 前）</th><th>外れ値</th></tr></thead>
+        <tbody id="ovBigList"></tbody>
+      </table>
+    </div>
+  </details>
+  <p class="note" id="ovBigNote"></p>
+
+  <h2>5. 外れ値となった動画のネタバレ前後それぞれの再生数とその合計（外れ値の再計算）</h2>
+  <p class="note">外れ値の計算方法を変えた版です。再生数をそのまま使わず、<b>常用対数（log10）に変換してから</b>、箱ひげ図と同じ「1.5×IQR」の方法で外れ値を決めます。<br>
+    1. ネタバレ前・ネタバレ後の日ごとに、全動画の再生数の log10 を求めます（再生数が0の動画は、対数にできないので、基準の計算と判定から除きます）。<br>
+    2. log10 の値で、第1四分位 Q1、第3四分位 Q3、四分位範囲 IQR ＝ Q3 − Q1 を求めます。<br>
+    3. 下限 ＝ Q1 − 1.5 × IQR、上限 ＝ Q3 ＋ 1.5 × IQR とし、下限より小さい動画（下側の外れ値）と、上限より大きい動画（上側の外れ値）を、外れ値とします。<br>
+    4. 基準を、10の累乗で再生数に戻した値を、下に表示します（対数の底を変えても、外れ値になる動画は同じです）。</p>
+  <p>
+    <label><input type="checkbox" id="ovLogHigh" checked> 上側の外れ値を含める</label>
+    <label><input type="checkbox" id="ovLogLow" checked> 下側の外れ値を含める</label>
+  </p>
+  <p class="note" id="ovLogFence"></p>
+
+  <h3 id="ovLogH1"></h3>
   <div class="wrap">
     <table>
-      <thead><tr><th>作品ID</th><th>曲名</th><th>ネタバレ前の再生数</th><th>ネタバレ後の再生数</th><th>差（後 − 前）</th><th>外れ値</th></tr></thead>
-      <tbody id="ovBigList"></tbody>
+      <tbody id="ovLogBody"></tbody>
     </table>
   </div>
-  <p class="note" id="ovBigNote"></p>
+
+  <h3 id="ovLogH2"></h3>
+  <div class="wrap">
+    <table>
+      <tbody id="ovLogBody2"></tbody>
+    </table>
+  </div>
+
+  <details class="ovDetails">
+    <summary>対象の動画の一覧（ネタバレ前後それぞれの再生数）をひらく</summary>
+    <div class="wrap">
+      <table>
+        <thead><tr><th>作品ID</th><th>曲名</th><th>ネタバレ前の再生数</th><th>ネタバレ後の再生数</th><th>差（後 − 前）</th><th>外れ値</th></tr></thead>
+        <tbody id="ovLogList"></tbody>
+      </table>
+    </div>
+  </details>
+  <p class="note" id="ovLogNote"></p>
 </div>
 
 <script>
@@ -1498,6 +1539,8 @@ function clearOverall() {
   $('ovBigH2').textContent = '';
   $('ovBigFence').textContent = '';
   $('ovBigNote').textContent = '';
+  for (const id of ['ovLogBody', 'ovLogBody2', 'ovLogList']) $(id).replaceChildren();
+  for (const id of ['ovLogH1', 'ovLogH2', 'ovLogFence', 'ovLogNote']) $(id).textContent = '';
   $('ovBoxSvg').replaceChildren();
   if (ovHistChart) { ovHistChart.destroy(); ovHistChart = null; }
 }
@@ -1536,6 +1579,7 @@ async function renderOverall() {
   renderOvHist();
   renderOvBox();
   renderOvBigDiff();
+  renderOvLogOutliers();
 }
 
 /* 1. 合計の表: 行A（ネタバレ前）と、行B − 行A（ネタバレ後） */
@@ -1806,43 +1850,39 @@ function renderOvBox() {
   });
 }
 
-/* 4. 外れ値となった動画の、ネタバレ前後それぞれの再生数とその合計 */
+/* 外れ値となった動画の表（4. と 5. で共通） */
 const OV_LIST_MAX = 300;   // 一覧に表示する最大件数
-const OV_TH_AFTER = 835;   // ネタバレ後の再生数のしきい値の初期値
-const OV_TH_BEFORE = 561;  // ネタバレ前の再生数のしきい値の初期値
+const OV_TH_AFTER = 835;   // 4.: ネタバレ後の再生数のしきい値の初期値
+const OV_TH_BEFORE = 561;  // 4.: ネタバレ前の再生数のしきい値の初期値
 
-function renderOvBigDiff() {
-  const bodies = ['ovBigBody', 'ovBigBody2', 'ovBigList'].map($);
-  for (const b of bodies) b.replaceChildren();
-  $('ovBigNote').textContent = '';
-  $('ovBigFence').textContent = '';
-  $('ovBigH1').textContent = '';
-  $('ovBigH2').textContent = '';
-  if (!ov) return;
-
-  const num = (id, def) => {
-    const v = $(id).value;
-    return v === '' || Number.isNaN(Number(v)) ? def : Math.max(0, Number(v));
-  };
-  const tAfter = num('ovThAfter', OV_TH_AFTER);
-  const tBefore = num('ovThBefore', OV_TH_BEFORE);
+// c: { afterTest, beforeTest, afterDesc, beforeDesc, afterExtra, beforeExtra, flagOf, body1, body2, listBody, h1, h2 }
+//   afterTest / beforeTest: 再生数を渡すと、外れ値かどうか（true/false）を返す関数
+// 戻り値: 一覧に載る（どちらかの日で外れ値になった）動画の数
+function fillOutlierBlock(c) {
+  for (const b of [c.body1, c.body2, c.listBody]) b.replaceChildren();
 
   // 作品ID -> 再生数（各日）、作品ID -> 曲名
   const A = new Map(), B = new Map(), title = new Map();
   for (const r of ov.rowsA) if (typeof r.viewCounter === 'number') { A.set(r.contentId, r.viewCounter); title.set(r.contentId, r.title); }
   for (const r of ov.rowsB) if (typeof r.viewCounter === 'number') { B.set(r.contentId, r.viewCounter); title.set(r.contentId, r.title); }
 
-  // ネタバレ後の再生数が しきい値以上の動画
+  // 全ての動画の合計（1. の表と同じ値）。割合の分母に使う
+  const L = n => n.toLocaleString();
+  const totalA = sumKey(ov.rowsA, 'viewCounter');
+  const totalDiff = sumKey(ov.rowsB, 'viewCounter') - totalA;
+  const pct = (num, den) => (den > 0 ? ((num / den) * 100).toFixed(2) + '%' : '—');
+
+  // ネタバレ後に外れ値となった動画
   let nAfter = 0, nAfterBoth = 0, sumAofAfter = 0, sumBofAfter = 0;
   for (const [id, vB] of B) {
-    if (vB < tAfter) continue;
+    if (!c.afterTest(vB)) continue;
     nAfter++;
     if (A.has(id)) { nAfterBoth++; sumAofAfter += A.get(id); sumBofAfter += vB; }
   }
-  // ネタバレ前の再生数が しきい値以上の動画
+  // ネタバレ前に外れ値となった動画
   let nBefore = 0, nBeforeBoth = 0, sumAofBefore = 0, sumBofBefore = 0;
   for (const [id, vA] of A) {
-    if (vA < tBefore) continue;
+    if (!c.beforeTest(vA)) continue;
     nBefore++;
     sumAofBefore += vA;
     if (B.has(id)) { nBeforeBoth++; sumBofBefore += B.get(id); }
@@ -1857,49 +1897,36 @@ function renderOvBigDiff() {
       body.appendChild(tr);
     }
   };
-  const L = n => n.toLocaleString();
 
-  // 全ての動画の合計（1. の表と同じ値）。割合の分母に使う
-  const totalA = sumKey(ov.rowsA, 'viewCounter');
-  const totalDiff = sumKey(ov.rowsB, 'viewCounter') - totalA;
-  const pct = (num, den) => (den > 0 ? ((num / den) * 100).toFixed(2) + '%' : '—');
-
-  $('ovBigH1').textContent = `ネタバレ後の再生数が${L(tAfter)}以上の動画`;
-  addRows($('ovBigBody'), [
-    [`再生数の差の合計（ネタバレ後の再生数が${L(tAfter)}以上の動画）`, fmtDiff(sumBofAfter - sumAofAfter), 'ovMain'],
-    [`ネタバレ後の再生数が${L(tAfter)}以上の動画の数`, L(nAfter) + '本', ''],
+  c.h1.textContent = c.afterDesc;
+  addRows(c.body1, [
+    [`再生数の差の合計（${c.afterDesc}）`, fmtDiff(sumBofAfter - sumAofAfter), 'ovMain'],
+    [`${c.afterDesc}の数`, L(nAfter) + '本', ''],
+    ...(c.afterExtra || []),
     ['うち、ネタバレ前の日にも載っている動画の数（差の計算の対象）', L(nAfterBoth) + '本', ''],
     ['それらのネタバレ前の再生数の合計', L(sumAofAfter), ''],
     ['それらのネタバレ後の再生数の合計', L(sumBofAfter), ''],
     ['全ての動画の再生数の差の合計（ネタバレ後 − ネタバレ前。1. の表の「ネタバレ後」の行と同じ）', fmtDiff(totalDiff), ''],
-    [`ネタバレ後の再生数が${L(tAfter)}以上の動画の再生数の差の合計が、全ての動画の再生数の差の合計に占める割合`, pct(sumBofAfter - sumAofAfter, totalDiff), 'ovSub'],
-    [`全参加動画（ネタバレ後の日に載っている${L(B.size)}本）に対する、ネタバレ後の再生数が${L(tAfter)}以上の動画（${L(nAfter)}本）の割合`, pct(nAfter, B.size), 'ovSub'],
+    [`${c.afterDesc}の再生数の差の合計が、全ての動画の再生数の差の合計に占める割合`, pct(sumBofAfter - sumAofAfter, totalDiff), 'ovSub'],
+    [`全参加動画（ネタバレ後の日に載っている${L(B.size)}本）に対する、${c.afterDesc}（${L(nAfter)}本）の割合`, pct(nAfter, B.size), 'ovSub'],
   ]);
 
-  $('ovBigH2').textContent = `ネタバレ前の再生数が${L(tBefore)}以上の動画`;
-  addRows($('ovBigBody2'), [
-    [`ネタバレ前の再生数の合計（ネタバレ前の再生数が${L(tBefore)}以上の動画）`, L(sumAofBefore), 'ovMain'],
-    [`ネタバレ前の再生数が${L(tBefore)}以上の動画の数`, L(nBefore) + '本', ''],
+  c.h2.textContent = c.beforeDesc;
+  addRows(c.body2, [
+    [`ネタバレ前の再生数の合計（${c.beforeDesc}）`, L(sumAofBefore), 'ovMain'],
+    [`${c.beforeDesc}の数`, L(nBefore) + '本', ''],
+    ...(c.beforeExtra || []),
     ['うち、ネタバレ後の日にも載っている動画の数', L(nBeforeBoth) + '本', ''],
     ['それらのネタバレ後の再生数の合計', L(sumBofBefore), ''],
     ['ネタバレ前の全ての動画の再生数の合計（1. の表の「ネタバレ前」の行と同じ）', L(totalA), ''],
-    [`ネタバレ前の再生数が${L(tBefore)}以上の動画のネタバレ前の再生数の合計が、ネタバレ前の全ての動画の再生数の合計に対する割合`, pct(sumAofBefore, totalA), 'ovSub'],
-    [`全参加動画（ネタバレ前の日に載っている${L(A.size)}本）に対する、ネタバレ前の再生数が${L(tBefore)}以上の動画（${L(nBefore)}本）の割合`, pct(nBefore, A.size), 'ovSub'],
+    [`${c.beforeDesc}のネタバレ前の再生数の合計が、ネタバレ前の全ての動画の再生数の合計に対する割合`, pct(sumAofBefore, totalA), 'ovSub'],
+    [`全参加動画（ネタバレ前の日に載っている${L(A.size)}本）に対する、${c.beforeDesc}（${L(nBefore)}本）の割合`, pct(nBefore, A.size), 'ovSub'],
   ]);
 
-  // 参考：箱ひげ図の外れ値の基準
-  const sA = boxStats([...A.values()]), sB = boxStats([...B.values()]);
-  if (sA && sB) {
-    const f1 = v => v.toLocaleString(undefined, { maximumFractionDigits: 1 });
-    $('ovBigFence').textContent =
-      `参考：箱ひげ図の外れ値の基準は、ネタバレ前が ${f1(sA.highF)} より大きい値、ネタバレ後が ${f1(sB.highF)} より大きい値です。` +
-      'しきい値を基準に合わせたいときは、小数点以下を切り上げた整数を入れてください。';
-  }
-
-  // 一覧：どちらかの日で、しきい値以上になった動画
+  // 一覧：どちらかの日で、外れ値になった動画
   const ids = new Set();
-  for (const [id, v] of A) if (v >= tBefore) ids.add(id);
-  for (const [id, v] of B) if (v >= tAfter) ids.add(id);
+  for (const [id, v] of A) if (c.beforeTest(v)) ids.add(id);
+  for (const [id, v] of B) if (c.afterTest(v)) ids.add(id);
   const items = [...ids].map(id => ({ id, a: A.get(id), b: B.get(id) }));
   items.sort((x, y) => ((y.b ?? -1) - (x.b ?? -1)) || ((y.a ?? -1) - (x.a ?? -1)));
   for (const it of items.slice(0, OV_LIST_MAX)) {
@@ -1925,18 +1952,134 @@ function renderOvBigDiff() {
     tr.appendChild(td(it.a == null ? '—' : L(it.a), 'num'));
     tr.appendChild(td(it.b == null ? '—' : L(it.b), 'num'));
     tr.appendChild(td(it.a == null || it.b == null ? '—' : fmtDiff(it.b - it.a), 'num'));
-    const flags = [];
-    if (it.a != null && it.a >= tBefore) flags.push('前');
-    if (it.b != null && it.b >= tAfter) flags.push('後');
-    tr.appendChild(td(flags.join('・')));
-    bodies[2].appendChild(tr);
+    tr.appendChild(td(c.flagOf(it.a, it.b)));
+    c.listBody.appendChild(tr);
+  }
+  return items.length;
+}
+
+/* 4. 外れ値となった動画の、ネタバレ前後それぞれの再生数とその合計（しきい値を指定） */
+function renderOvBigDiff() {
+  $('ovBigNote').textContent = '';
+  $('ovBigFence').textContent = '';
+  $('ovBigH1').textContent = '';
+  $('ovBigH2').textContent = '';
+  for (const id of ['ovBigBody', 'ovBigBody2', 'ovBigList']) $(id).replaceChildren();
+  if (!ov) return;
+
+  const num = (id, def) => {
+    const v = $(id).value;
+    return v === '' || Number.isNaN(Number(v)) ? def : Math.max(0, Number(v));
+  };
+  const tAfter = num('ovThAfter', OV_TH_AFTER);
+  const tBefore = num('ovThBefore', OV_TH_BEFORE);
+  const L = n => n.toLocaleString();
+
+  const nItems = fillOutlierBlock({
+    afterTest: v => v >= tAfter,
+    beforeTest: v => v >= tBefore,
+    afterDesc: `ネタバレ後の再生数が${L(tAfter)}以上の動画`,
+    beforeDesc: `ネタバレ前の再生数が${L(tBefore)}以上の動画`,
+    flagOf: (a, b) => [a != null && a >= tBefore ? '前' : null, b != null && b >= tAfter ? '後' : null].filter(Boolean).join('・'),
+    body1: $('ovBigBody'), body2: $('ovBigBody2'), listBody: $('ovBigList'),
+    h1: $('ovBigH1'), h2: $('ovBigH2'),
+  });
+
+  // 参考：箱ひげ図の外れ値の基準
+  const sA = boxStats(numArr(ov.rowsA, 'viewCounter')), sB = boxStats(numArr(ov.rowsB, 'viewCounter'));
+  if (sA && sB) {
+    const f1 = v => v.toLocaleString(undefined, { maximumFractionDigits: 1 });
+    $('ovBigFence').textContent =
+      `参考：箱ひげ図の外れ値の基準は、ネタバレ前が ${f1(sA.highF)} より大きい値、ネタバレ後が ${f1(sB.highF)} より大きい値です。` +
+      'しきい値を基準に合わせたいときは、小数点以下を切り上げた整数を入れてください。';
   }
 
   $('ovBigNote').textContent =
     `外れ値となった動画：ネタバレ前の再生数が${L(tBefore)}以上、または、ネタバレ後の再生数が${L(tAfter)}以上の動画（一覧の「外れ値」の列に、どちらで該当したかを「前」「後」で表示します）。` +
     '「差」は、ネタバレ後の再生数 − ネタバレ前の再生数で、差の計算には、両方の日に載っている動画だけを使います。' +
     '割合の分母は、1. の表の全動画の合計（片方の日にしか載っていない動画も含む）です。そのため、差の合計の割合は、100%を超えることがあります。' +
-    (items.length > OV_LIST_MAX ? ` 一覧は、ネタバレ後の再生数が多い順に${L(OV_LIST_MAX)}件まで表示しています（該当は${L(items.length)}本）。` : '');
+    (nItems > OV_LIST_MAX ? ` 一覧は、ネタバレ後の再生数が多い順に${L(OV_LIST_MAX)}件まで表示しています（該当は${L(nItems)}本）。` : '');
+}
+
+/* 5. 外れ値となった動画の、ネタバレ前後それぞれの再生数とその合計（外れ値の再計算：対数変換後の1.5×IQR） */
+// 再生数を log10 に変換して、四分位と外れ値の基準を求める（再生数が0以下の動画は除く）
+function logStats(views) {
+  const logs = views.filter(v => v > 0).map(v => Math.log10(v)).sort((x, y) => x - y);
+  if (logs.length < 2) return null;
+  const q1 = quantile(logs, 0.25), q3 = quantile(logs, 0.75), iqr = q3 - q1;
+  const lowF = q1 - 1.5 * iqr, highF = q3 + 1.5 * iqr;
+  return { n: logs.length, excluded: views.length - logs.length, q1, q3, iqr, lowF, highF, lowV: 10 ** lowF, highV: 10 ** highF };
+}
+
+// 外れ値かどうか。'上'（上側）、'下'（下側）、またはnull
+function logSide(v, st) {
+  if (!st || !(v > 0)) return null;
+  const x = Math.log10(v);
+  return x > st.highF ? '上' : x < st.lowF ? '下' : null;
+}
+
+function renderOvLogOutliers() {
+  $('ovLogNote').textContent = '';
+  $('ovLogFence').textContent = '';
+  $('ovLogH1').textContent = '';
+  $('ovLogH2').textContent = '';
+  for (const id of ['ovLogBody', 'ovLogBody2', 'ovLogList']) $(id).replaceChildren();
+  if (!ov) return;
+
+  const useHigh = $('ovLogHigh').checked, useLow = $('ovLogLow').checked;
+  if (!useHigh && !useLow) {
+    $('ovLogFence').textContent = '上側・下側の、どちらか1つ以上を選んでください。';
+    return;
+  }
+  const stA = logStats(numArr(ov.rowsA, 'viewCounter'));
+  const stB = logStats(numArr(ov.rowsB, 'viewCounter'));
+  if (!stA || !stB) {
+    $('ovLogFence').textContent = '外れ値の基準を計算するためのデータが足りません。';
+    return;
+  }
+
+  const on = side => (side === '上' && useHigh) || (side === '下' && useLow);
+  const sideText = useHigh && useLow ? '上側・下側' : useHigh ? '上側のみ' : '下側のみ';
+  const L = n => n.toLocaleString();
+  const f1 = v => v.toLocaleString(undefined, { maximumFractionDigits: 1 });
+
+  // 上側・下側ごとの動画数（それぞれの日の全動画から数える）
+  const countSide = (rows, st, side) => rows.filter(r => typeof r.viewCounter === 'number' && logSide(r.viewCounter, st) === side).length;
+  const extra = (rows, st) => [
+    ...(useHigh ? [['うち、上側の外れ値の数', L(countSide(rows, st, '上')) + '本', '']] : []),
+    ...(useLow ? [['うち、下側の外れ値の数', L(countSide(rows, st, '下')) + '本', '']] : []),
+  ];
+
+  const nItems = fillOutlierBlock({
+    afterTest: v => on(logSide(v, stB)),
+    beforeTest: v => on(logSide(v, stA)),
+    afterDesc: `ネタバレ後の外れ値の動画（${sideText}）`,
+    beforeDesc: `ネタバレ前の外れ値の動画（${sideText}）`,
+    afterExtra: extra(ov.rowsB, stB),
+    beforeExtra: extra(ov.rowsA, stA),
+    flagOf: (a, b) => {
+      const f = [];
+      const sa = a != null ? logSide(a, stA) : null;
+      const sb = b != null ? logSide(b, stB) : null;
+      if (on(sa)) f.push(`前（${sa}側）`);
+      if (on(sb)) f.push(`後（${sb}側）`);
+      return f.join('・');
+    },
+    body1: $('ovLogBody'), body2: $('ovLogBody2'), listBody: $('ovLogList'),
+    h1: $('ovLogH1'), h2: $('ovLogH2'),
+  });
+
+  $('ovLogFence').textContent =
+    `外れ値の基準（再生数に換算）：ネタバレ前は、${f1(stA.lowV)} より小さい、または ${f1(stA.highV)} より大きい値、` +
+    `ネタバレ後は、${f1(stB.lowV)} より小さい、または ${f1(stB.highV)} より大きい値です。` +
+    `（log10 に変換した値の Q1 − 1.5×IQR と Q3 + 1.5×IQR を、10の累乗で再生数に戻したものです。` +
+    `再生数が0以下の動画は、対数にできないため除いています：ネタバレ前 ${L(stA.excluded)}本、ネタバレ後 ${L(stB.excluded)}本）`;
+
+  $('ovLogNote').textContent =
+    `外れ値となった動画：対数変換後の基準で、ネタバレ前の日、またはネタバレ後の日に外れ値となった動画（${sideText}）です。一覧の「外れ値」の列に、どちらの日で、上側・下側のどちらで該当したかを表示します。` +
+    '「差」は、ネタバレ後の再生数 − ネタバレ前の再生数で、差の計算には、両方の日に載っている動画だけを使います。' +
+    '割合の分母は、1. の表の全動画の合計（片方の日にしか載っていない動画も含む）です。そのため、差の合計の割合は、100%を超えたり、マイナスになったりすることがあります。' +
+    (nItems > OV_LIST_MAX ? ` 一覧は、ネタバレ後の再生数が多い順に${L(OV_LIST_MAX)}件まで表示しています（該当は${L(nItems)}本）。` : '');
 }
 
 /* ---------- 初期化 ---------- */
@@ -1973,6 +2116,8 @@ async function init() {
   $('ovBoxLog').onchange = renderOvBox;
   $('ovThAfter').onchange = renderOvBigDiff;
   $('ovThBefore').onchange = renderOvBigDiff;
+  $('ovLogHigh').onchange = renderOvLogOutliers;
+  $('ovLogLow').onchange = renderOvLogOutliers;
   $('reactViewsMin').onchange = renderReact;
   $('reactViewsLow').onchange = renderReact;
   // 最小増加量の数字を変えたら、「最小増加量を指定」を自動で選ぶ
