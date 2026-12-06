@@ -30,6 +30,10 @@
   tr.ovSub td { font-weight: bold; }
   #ovTopBox { position: relative; height: 420px; }
   #ovTopRadios label { margin-right: 10px; white-space: nowrap; }
+  #charaView p { margin: 8px 0; }
+  #charaView label { margin-right: 12px; white-space: nowrap; }
+  #chDict { width: 100%; box-sizing: border-box; font-family: monospace; font-size: 13px; }
+  th.grp { text-align: center; border-bottom: 1px solid #999; background: #f4f4f4; }
   details.ovDetails { margin: 16px 0; }
   details.ovDetails > summary { cursor: pointer; font-weight: bold; font-size: 15px; padding: 4px 0; }
   #overallView label { margin-right: 12px; white-space: nowrap; }
@@ -344,6 +348,48 @@
   </details>
 </div>
 
+<!-- キャラ別分析 -->
+<div id="charaView" hidden>
+  <p class="note">動画のタイトルに含まれるキャラ名を拾って、キャラ名ごとに、再生数の合計・中央値・1動画あたりの平均・動画数を出します。動画数が多い順に、上位100キャラを表示します。「ネタバレ前」と「再生数の差（ネタバレ後 − ネタバレ前）」の2つを並べます。</p>
+  <p>
+    <label>ネタバレ前の日 <input type="date" id="chBefore" value="2026-11-23"></label>
+    <label>ネタバレ後の日 <input type="date" id="chAfter" value="2026-11-29"></label>
+    <span id="chMsg"></span>
+  </p>
+
+  <details class="ovDetails">
+    <summary>キャラ名の辞書（キャラ名の追加・修正はここでします）をひらく</summary>
+    <p class="note">タイトルの中に、この辞書の名前や別名がある動画を、そのキャラの動画として数えます。1行に1キャラで、「キャラ名＝別名1,別名2」の形で書きます（別名がなければ、キャラ名だけ）。名前を変えたら、欄の外をクリックすると、表が計算し直されます。辞書は、このブラウザに保存されます。<br>
+      短い名前（「ミク」「テト」など）は、前後にカタカナが続くとき（「ミクロ」「テトリス」など）は数えません。英数字の名前も、前後に英数字が続くときは数えません。大文字・小文字と、全角・半角の違いは、区別しません。</p>
+    <textarea id="chDict" rows="16" spellcheck="false"></textarea>
+    <p><button id="chDictReset" type="button">辞書を初期状態に戻す</button></p>
+  </details>
+
+  <div class="wrap">
+    <table>
+      <thead>
+        <tr>
+          <th rowspan="2">順位</th><th rowspan="2">キャラ名</th><th rowspan="2">使用された動画数<br>（両日の合計・重複なし）</th>
+          <th class="grp" colspan="4">ネタバレ前</th>
+          <th class="grp" colspan="4">再生数の差（ネタバレ後 − ネタバレ前）</th>
+        </tr>
+        <tr>
+          <th>再生数の合計</th><th>中央値</th><th>1動画あたりの平均</th><th>動画数</th>
+          <th>再生数の合計</th><th>中央値</th><th>1動画あたりの平均</th><th>動画数</th>
+        </tr>
+      </thead>
+      <tbody id="chBody"></tbody>
+    </table>
+  </div>
+  <p class="note" id="chNote"></p>
+
+  <details class="ovDetails">
+    <summary>辞書にない候補（タイトルの【】や feat. の後ろにある語）をひらく</summary>
+    <p class="note">辞書に載っていないキャラ名を探す手がかりです。タイトルの【　】『　』［　］の中や、feat. の後ろにある語を、動画数の多い順に並べています（2本以上のもの、上位30件）。キャラ名があれば、辞書に1行足してください。</p>
+    <p id="chCandidates"></p>
+  </details>
+</div>
+
 <script>
 const WORKER = 'https://mushoku-ranking.hitoiki4105.workers.dev';
 const PAGE_SIZE = 200;
@@ -501,13 +547,14 @@ function applyView() {
   $('songView').hidden = view !== 'song';
   $('reactView').hidden = view !== 'react';
   $('overallView').hidden = view !== 'overall';
-  $('filters').hidden = view === 'song' || view === 'react' || view === 'overall'; // 曲別推移・リアクション率増加動画・全体では、タブと表示範囲は使わない
+  $('charaView').hidden = view !== 'chara';
+  $('filters').hidden = view === 'song' || view === 'react' || view === 'overall' || view === 'chara'; // 曲別推移・リアクション率増加動画・全体では、タブと表示範囲は使わない
 }
 
 function renderViews() {
   const box = $('views');
   box.replaceChildren();
-  for (const [key, label] of [['table', '表'], ['graph', 'グラフ'], ['song', '曲別推移'], ['react', 'リアクション率増加動画'], ['overall', '全体']]) {
+  for (const [key, label] of [['table', '表'], ['graph', 'グラフ'], ['song', '曲別推移'], ['react', 'リアクション率増加動画'], ['overall', '全体'], ['chara', 'キャラ別分析']]) {
     const b = document.createElement('button');
     b.textContent = label;
     if (key === view) b.className = 'active';
@@ -519,6 +566,7 @@ function renderViews() {
       if (view === 'song') renderSong();
       if (view === 'react') renderReact();
       if (view === 'overall') renderOverall();
+      if (view === 'chara') renderChara();
     };
     box.appendChild(b);
   }
@@ -2277,6 +2325,245 @@ function renderOvTop() {
   }
 }
 
+/* ---------- キャラ別分析 ---------- */
+const CHARA_TOP = 100;                       // 表示するキャラの数
+const CHARA_DICT_KEY = 'mushoku_chara_dict_v1';
+// キャラ名の辞書の初期値（1行に1キャラ。「キャラ名=別名1,別名2」）
+const CHARA_DEFAULT_DICT = `初音ミク=ミク,miku,hatsune miku
+鏡音リン
+鏡音レン
+巡音ルカ
+MEIKO
+KAITO
+GUMI=megpoid
+IA
+猫村いろは
+SeeU
+歌愛ユキ
+結月ゆかり
+紲星あかり
+弦巻マキ
+重音テト=テト,kasane teto
+欲音ルコ
+氷山キヨテル
+歌手音ピコ
+可不=kafu
+星界
+裏命
+羽累
+狐子
+知声=chisei
+夢ノ結唱
+足立レイ
+双葉湊音
+さとうささら=ささら
+鈴木つづみ
+夏色花梨
+小春六花
+花隈千冬
+春日部つむぎ
+雨晴はう
+波音リツ
+四国めたん
+ずんだもん
+九州そら
+中国うさぎ
+冥鳴ひまり
+青山龍星
+玄野武宏
+白上虎太郎
+春歌ナナ
+栗田まろん
+満別花丸
+琴詠ニア
+剣崎雌雄
+後鬼
+麒ヶ島宗麟
+猫使アル
+猫使ビィ
+離途
+櫻歌ミコ
+東北ずん子=ずん子
+東北きりたん=きりたん
+東北イタコ=イタコ
+琴葉茜
+琴葉葵
+音街ウナ
+ついなちゃん
+月読アイ
+月読ショウタ
+京町セイカ
+桜乃そら
+伊織弓鶴
+鳴花ヒメ
+鳴花ミコト
+彩澄しゅお
+彩澄りりせ
+中部つるぎ
+もち子さん=もち子
+ミリアム
+開発コードミキ`;
+let chToken = 0;
+
+const chNorm = s => String(s).normalize('NFKC').toLowerCase();
+const chEscape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// 名前の前後に、同じ種類の文字（カタカナ・英数字）が続くときは、別の語とみなして数えない
+function chAliasPattern(alias) {
+  const first = alias[0], last = alias[alias.length - 1];
+  const pre = /[ァ-ヶー]/.test(first) ? '(?<![ァ-ヶー])' : /[a-z0-9]/.test(first) ? '(?<![a-z0-9])' : '';
+  const suf = /[ァ-ヶー]/.test(last) ? '(?![ァ-ヶー])' : /[a-z0-9]/.test(last) ? '(?![a-z0-9])' : '';
+  return pre + chEscape(alias) + suf;
+}
+
+// 辞書の文章 -> [{name, re}]
+function parseCharaDict(text) {
+  const out = [];
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const eq = line.search(/[=＝]/);
+    const name = (eq < 0 ? line : line.slice(0, eq)).trim();
+    const aliases = eq < 0 ? [] : line.slice(eq + 1).split(/[,，、]/).map(a => a.trim()).filter(Boolean);
+    if (!name) continue;
+    const all = [...new Set([name, ...aliases].map(chNorm).filter(Boolean))].sort((x, y) => y.length - x.length);
+    out.push({ name, re: new RegExp(all.map(chAliasPattern).join('|'), 'u') });
+  }
+  return out;
+}
+
+const chMedian = a => {
+  if (!a.length) return null;
+  const v = [...a].sort((x, y) => x - y);
+  const m = v.length >> 1;
+  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+};
+const chMean = a => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : null);
+
+// タイトルの【】『』［］や feat. の後ろにある語を取り出す
+function chTokens(title) {
+  const out = new Set();
+  const pats = [/【([^】]{1,24})】/g, /\[([^\]]{1,24})\]/g, /［([^］]{1,24})］/g, /『([^』]{1,24})』/g, /(?:feat|ft)\.?\s*([^\s/／|｜【】\[\]()（）]{1,24})/gi];
+  for (const re of pats) {
+    for (const m of title.matchAll(re)) {
+      const t = m[1].trim();
+      if (t.length >= 2 && !/^[0-9\s]+$/.test(t)) out.add(t);
+    }
+  }
+  return out;
+}
+
+async function renderChara() {
+  const token = ++chToken;
+  const msg = $('chMsg');
+  const body = $('chBody');
+  body.replaceChildren();
+  $('chNote').textContent = '';
+  $('chCandidates').textContent = '';
+
+  const dA = $('chBefore').value, dB = $('chAfter').value;
+  if (!dA || !dB) { msg.textContent = '日付を入力してください。'; return; }
+  const missing = [dA, dB].filter(d => !dates.includes(d));
+  if (missing.length) { msg.textContent = `${missing.join('、')} の取得データがありません。`; return; }
+
+  msg.textContent = '読み込み中…';
+  const [DA, DB] = await Promise.all([getData(dA), getData(dB)]);
+  if (token !== chToken) return;
+  const rowsA = DA.legacy ? legacyRows(DA) : DA.rows;
+  const rowsB = DB.legacy ? legacyRows(DB) : DB.rows;
+  const warns = [];
+  for (const [d, dd, rows] of [[dA, DA, rowsA], [dB, DB, rowsB]]) {
+    if (dd.legacy) warns.push(`${d} は旧形式（上位のみ保存）のデータのため、全曲ではありません。`);
+    else if (dd.totalCount && rows.length < dd.totalCount) {
+      warns.push(`${d} は該当 ${dd.totalCount.toLocaleString()} 曲のうち ${rows.length.toLocaleString()} 曲しか取得できていません。`);
+    }
+  }
+  msg.textContent = warns.join(' ');
+
+  // 動画ごとの再生数と、タイトル（ネタバレ後の日のタイトルを優先）
+  const A = new Map(), B = new Map(), title = new Map();
+  for (const r of rowsA) if (typeof r.viewCounter === 'number') { A.set(r.contentId, r.viewCounter); title.set(r.contentId, r.title); }
+  for (const r of rowsB) if (typeof r.viewCounter === 'number') { B.set(r.contentId, r.viewCounter); title.set(r.contentId, r.title); }
+
+  const dict = parseCharaDict($('chDict').value);
+  if (!dict.length) { msg.textContent = 'キャラ名の辞書が空です。'; return; }
+
+  // キャラごとの集計
+  const stat = new Map(dict.map(d => [d.name, { name: d.name, cnt: 0, before: [], diff: [] }]));
+  const tokenCount = new Map();
+  let withChara = 0;
+  for (const id of new Set([...A.keys(), ...B.keys()])) {
+    const t = chNorm(title.get(id) ?? '');
+    let hit = false;
+    for (const d of dict) {
+      if (!d.re.test(t)) continue;
+      hit = true;
+      const st = stat.get(d.name);
+      st.cnt++;
+      if (A.has(id)) st.before.push(A.get(id));
+      if (A.has(id) && B.has(id)) st.diff.push(B.get(id) - A.get(id));
+    }
+    if (hit) withChara++;
+    // 辞書にない候補
+    for (const tok of chTokens(title.get(id) ?? '')) {
+      const nt = chNorm(tok);
+      if (dict.some(d => d.re.test(nt))) continue;
+      tokenCount.set(tok, (tokenCount.get(tok) ?? 0) + 1);
+    }
+  }
+
+  const top = [...stat.values()].filter(s => s.cnt > 0)
+    .sort((x, y) => y.cnt - x.cnt || x.name.localeCompare(y.name, 'ja'))
+    .slice(0, CHARA_TOP);
+
+  const L = n => n.toLocaleString();
+  const f1 = v => v.toLocaleString(undefined, { maximumFractionDigits: 1 });
+  const sg1 = v => (v >= 0 ? '+' : '') + f1(v);
+  const sum = a => a.reduce((s, x) => s + x, 0);
+  const cell = (v, fmt) => td(v == null ? '—' : fmt(v), 'num');
+
+  top.forEach((s, i) => {
+    const tr = document.createElement('tr');
+    tr.appendChild(td(i + 1, 'num'));
+    tr.appendChild(td(s.name));
+    tr.appendChild(td(L(s.cnt), 'num'));
+    tr.appendChild(cell(s.before.length ? sum(s.before) : null, L));
+    tr.appendChild(cell(chMedian(s.before), f1));
+    tr.appendChild(cell(chMean(s.before), f1));
+    tr.appendChild(td(L(s.before.length), 'num'));
+    tr.appendChild(cell(s.diff.length ? sum(s.diff) : null, v => fmtDiff(v)));
+    tr.appendChild(cell(chMedian(s.diff), sg1));
+    tr.appendChild(cell(chMean(s.diff), sg1));
+    tr.appendChild(td(L(s.diff.length), 'num'));
+    body.appendChild(tr);
+  });
+
+  const total = new Set([...A.keys(), ...B.keys()]).size;
+  $('chNote').textContent =
+    `辞書のキャラ名を含む動画は、全${L(total)}本のうち${L(withChara)}本でした。1本の動画に複数のキャラ名があれば、それぞれのキャラに数えます。` +
+    `「ネタバレ前」は、ネタバレ前の日（${dA}）に載っている動画、「再生数の差」は、両方の日に載っている動画の、ネタバレ後の再生数 − ネタバレ前の再生数です。` +
+    '中央値は、再生数を小さい順に並べたときの真ん中の値（偶数本のときは、真ん中の2本の平均）、1動画あたりの平均は、合計 ÷ 動画数です。' +
+    (top.length < CHARA_TOP ? ` 辞書のキャラのうち、タイトルに含まれていたのは${L(top.length)}キャラでした。` : '');
+
+  // 辞書にない候補
+  const cands = [...tokenCount.entries()].filter(([, n]) => n >= 2).sort((x, y) => y[1] - x[1]).slice(0, 30);
+  $('chCandidates').textContent = cands.length
+    ? cands.map(([t, n]) => `${t}（${L(n)}本）`).join('、')
+    : '該当する語はありませんでした。';
+}
+
+// 辞書の保存・読み込み
+function loadCharaDict() {
+  try {
+    const v = localStorage.getItem(CHARA_DICT_KEY);
+    if (v) return v;
+  } catch (e) { /* 読めない環境では初期値を使う */ }
+  return CHARA_DEFAULT_DICT;
+}
+function saveCharaDict(text) {
+  try { localStorage.setItem(CHARA_DICT_KEY, text); } catch (e) { /* 保存できない環境では何もしない */ }
+}
+
 /* ---------- 初期化 ---------- */
 async function init() {
   for (const [key, label] of METRICS) {
@@ -2314,6 +2601,17 @@ async function init() {
   $('ovLogHigh').onchange = renderOvLogOutliers;
   $('ovLogLow').onchange = renderOvLogOutliers;
   buildOvTopRadios();
+  // キャラ別分析
+  $('chDict').value = loadCharaDict();
+  $('chDict').onchange = () => { saveCharaDict($('chDict').value); renderChara(); };
+  $('chDictReset').onclick = () => {
+    if (!confirm('辞書を初期状態に戻しますか？（追加・修正した内容は消えます）')) return;
+    $('chDict').value = CHARA_DEFAULT_DICT;
+    saveCharaDict(CHARA_DEFAULT_DICT);
+    renderChara();
+  };
+  $('chBefore').onchange = renderChara;
+  $('chAfter').onchange = renderChara;
   $('ovTopLog').onchange = renderOvTop;
   $('reactViewsMin').onchange = renderReact;
   $('reactViewsLow').onchange = renderReact;
