@@ -1873,6 +1873,7 @@ function renderOvBigDiff() {
     ['それらのネタバレ後の再生数の合計', L(sumBofAfter), ''],
     ['全ての動画の再生数の差の合計（ネタバレ後 − ネタバレ前。1. の表の「ネタバレ後」の行と同じ）', fmtDiff(totalDiff), ''],
     [`ネタバレ後の再生数が${L(tAfter)}以上の動画の再生数の差の合計が、全ての動画の再生数の差の合計に占める割合`, pct(sumBofAfter - sumAofAfter, totalDiff), 'ovSub'],
+    [`全参加動画（ネタバレ後の日に載っている${L(B.size)}本）に対する、ネタバレ後の再生数が${L(tAfter)}以上の動画（${L(nAfter)}本）の割合`, pct(nAfter, B.size), 'ovSub'],
   ]);
 
   $('ovBigH2').textContent = `ネタバレ前の再生数が${L(tBefore)}以上の動画`;
@@ -1883,6 +1884,7 @@ function renderOvBigDiff() {
     ['それらのネタバレ後の再生数の合計', L(sumBofBefore), ''],
     ['ネタバレ前の全ての動画の再生数の合計（1. の表の「ネタバレ前」の行と同じ）', L(totalA), ''],
     [`ネタバレ前の再生数が${L(tBefore)}以上の動画のネタバレ前の再生数の合計が、ネタバレ前の全ての動画の再生数の合計に対する割合`, pct(sumAofBefore, totalA), 'ovSub'],
+    [`全参加動画（ネタバレ前の日に載っている${L(A.size)}本）に対する、ネタバレ前の再生数が${L(tBefore)}以上の動画（${L(nBefore)}本）の割合`, pct(nBefore, A.size), 'ovSub'],
   ]);
 
   // 参考：箱ひげ図の外れ値の基準
