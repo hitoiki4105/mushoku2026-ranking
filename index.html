@@ -239,11 +239,33 @@
     四分位は、データを小さい順に並べ、順位と順位の間を直線で補間して求めています（ExcelのQUARTILE.INCや、Pythonのnumpyの標準と同じ方法です）。</p>
   <p class="note" id="ovBoxFence"></p>
 
-  <h2>4. ネタバレ前後の再生数の差が1000以上の動画の、再生数の差の合計</h2>
-  <p class="note">動画ごとに「ネタバレ後の再生数 − ネタバレ前の再生数」を出し、その差が1000以上の動画だけを集めて、差を合計した値です。両方の日に載っている動画だけが対象です。</p>
+  <h2>4. 外れ値となった動画のネタバレ前後それぞれの再生数とその合計</h2>
+  <p class="note">箱ひげ図で外れ値になる再生数の動画（再生数が、しきい値以上の動画）を対象にします。しきい値は、入力欄で変えられます。</p>
+  <p>
+    <label>ネタバレ後の再生数のしきい値 <input type="number" id="ovThAfter" value="835" min="0" style="width:90px"> 以上</label>
+    <label>ネタバレ前の再生数のしきい値 <input type="number" id="ovThBefore" value="561" min="0" style="width:90px"> 以上</label>
+  </p>
+  <p class="note" id="ovBigFence"></p>
+
+  <h3 id="ovBigH1"></h3>
   <div class="wrap">
     <table>
       <tbody id="ovBigBody"></tbody>
+    </table>
+  </div>
+
+  <h3 id="ovBigH2"></h3>
+  <div class="wrap">
+    <table>
+      <tbody id="ovBigBody2"></tbody>
+    </table>
+  </div>
+
+  <h3>対象の動画の一覧（ネタバレ前後それぞれの再生数）</h3>
+  <div class="wrap">
+    <table>
+      <thead><tr><th>作品ID</th><th>曲名</th><th>ネタバレ前の再生数</th><th>ネタバレ後の再生数</th><th>差（後 − 前）</th><th>外れ値</th></tr></thead>
+      <tbody id="ovBigList"></tbody>
     </table>
   </div>
   <p class="note" id="ovBigNote"></p>
@@ -1469,6 +1491,11 @@ function clearOverall() {
   $('ovBoxNote').textContent = '';
   $('ovBoxFence').textContent = '';
   $('ovBigBody').replaceChildren();
+  $('ovBigBody2').replaceChildren();
+  $('ovBigList').replaceChildren();
+  $('ovBigH1').textContent = '';
+  $('ovBigH2').textContent = '';
+  $('ovBigFence').textContent = '';
   $('ovBigNote').textContent = '';
   $('ovBoxSvg').replaceChildren();
   if (ovHistChart) { ovHistChart.destroy(); ovHistChart = null; }
@@ -1778,45 +1805,125 @@ function renderOvBox() {
   });
 }
 
-/* 4. 再生数の差（ネタバレ後 − ネタバレ前）が1000以上の動画の、再生数の差の合計 */
-const OV_DIFF_MIN = 1000;
+/* 4. 外れ値となった動画の、ネタバレ前後それぞれの再生数とその合計 */
+const OV_LIST_MAX = 300;   // 一覧に表示する最大件数
+const OV_TH_AFTER = 835;   // ネタバレ後の再生数のしきい値の初期値
+const OV_TH_BEFORE = 561;  // ネタバレ前の再生数のしきい値の初期値
 
 function renderOvBigDiff() {
-  const body = $('ovBigBody');
-  body.replaceChildren();
+  const bodies = ['ovBigBody', 'ovBigBody2', 'ovBigList'].map($);
+  for (const b of bodies) b.replaceChildren();
   $('ovBigNote').textContent = '';
+  $('ovBigFence').textContent = '';
+  $('ovBigH1').textContent = '';
+  $('ovBigH2').textContent = '';
   if (!ov) return;
 
-  const viewA = new Map();
-  for (const r of ov.rowsA) if (typeof r.viewCounter === 'number') viewA.set(r.contentId, r.viewCounter);
+  const num = (id, def) => {
+    const v = $(id).value;
+    return v === '' || Number.isNaN(Number(v)) ? def : Math.max(0, Number(v));
+  };
+  const tAfter = num('ovThAfter', OV_TH_AFTER);
+  const tBefore = num('ovThBefore', OV_TH_BEFORE);
 
-  let both = 0, count = 0, sum = 0;
-  for (const r of ov.rowsB) {
-    if (typeof r.viewCounter !== 'number' || !viewA.has(r.contentId)) continue;
-    both++;
-    const d = r.viewCounter - viewA.get(r.contentId);
-    if (d >= OV_DIFF_MIN) { count++; sum += d; }
+  // 作品ID -> 再生数（各日）、作品ID -> 曲名
+  const A = new Map(), B = new Map(), title = new Map();
+  for (const r of ov.rowsA) if (typeof r.viewCounter === 'number') { A.set(r.contentId, r.viewCounter); title.set(r.contentId, r.title); }
+  for (const r of ov.rowsB) if (typeof r.viewCounter === 'number') { B.set(r.contentId, r.viewCounter); title.set(r.contentId, r.title); }
+
+  // ネタバレ後の再生数が しきい値以上の動画
+  let nAfter = 0, nAfterBoth = 0, sumAofAfter = 0, sumBofAfter = 0;
+  for (const [id, vB] of B) {
+    if (vB < tAfter) continue;
+    nAfter++;
+    if (A.has(id)) { nAfterBoth++; sumAofAfter += A.get(id); sumBofAfter += vB; }
   }
-  // 全体の再生数の増加量（1. の表の「ネタバレ後」の行と同じ値）
-  const totalDiff = sumKey(ov.rowsB, 'viewCounter') - sumKey(ov.rowsA, 'viewCounter');
+  // ネタバレ前の再生数が しきい値以上の動画
+  let nBefore = 0, nBeforeBoth = 0, sumAofBefore = 0, sumBofBefore = 0;
+  for (const [id, vA] of A) {
+    if (vA < tBefore) continue;
+    nBefore++;
+    sumAofBefore += vA;
+    if (B.has(id)) { nBeforeBoth++; sumBofBefore += B.get(id); }
+  }
 
-  const rows = [
-    [`再生数の差の合計（差が${OV_DIFF_MIN.toLocaleString()}以上の動画）`, sum.toLocaleString(), 'ovMain'],
-    [`対象の動画数（差が${OV_DIFF_MIN.toLocaleString()}以上）`, count.toLocaleString() + '本', ''],
-    ['両方の日に載っている動画数', both.toLocaleString() + '本', ''],
-    ['全体の再生数の増加量（1. の「ネタバレ後」の行）', fmtDiff(totalDiff), ''],
-    ['全体の増加量に占める、上の合計の割合', totalDiff > 0 ? ((sum / totalDiff) * 100).toFixed(1) + '%' : '—', ''],
-  ];
-  for (const [name, value, cls] of rows) {
+  const addRows = (body, rows) => {
+    for (const [name, value, cls] of rows) {
+      const tr = document.createElement('tr');
+      if (cls) tr.className = cls;
+      tr.appendChild(td(name));
+      tr.appendChild(td(value, 'num'));
+      body.appendChild(tr);
+    }
+  };
+  const L = n => n.toLocaleString();
+
+  $('ovBigH1').textContent = `ネタバレ後の再生数が${L(tAfter)}以上の動画`;
+  addRows($('ovBigBody'), [
+    [`再生数の差の合計（ネタバレ後の再生数が${L(tAfter)}以上の動画）`, fmtDiff(sumBofAfter - sumAofAfter), 'ovMain'],
+    [`ネタバレ後の再生数が${L(tAfter)}以上の動画の数`, L(nAfter) + '本', ''],
+    ['うち、ネタバレ前の日にも載っている動画の数（差の計算の対象）', L(nAfterBoth) + '本', ''],
+    ['それらのネタバレ前の再生数の合計', L(sumAofAfter), ''],
+    ['それらのネタバレ後の再生数の合計', L(sumBofAfter), ''],
+  ]);
+
+  $('ovBigH2').textContent = `ネタバレ前の再生数が${L(tBefore)}以上の動画`;
+  addRows($('ovBigBody2'), [
+    [`ネタバレ前の再生数の合計（ネタバレ前の再生数が${L(tBefore)}以上の動画）`, L(sumAofBefore), 'ovMain'],
+    [`ネタバレ前の再生数が${L(tBefore)}以上の動画の数`, L(nBefore) + '本', ''],
+    ['うち、ネタバレ後の日にも載っている動画の数', L(nBeforeBoth) + '本', ''],
+    ['それらのネタバレ後の再生数の合計', L(sumBofBefore), ''],
+  ]);
+
+  // 参考：箱ひげ図の外れ値の基準
+  const sA = boxStats([...A.values()]), sB = boxStats([...B.values()]);
+  if (sA && sB) {
+    const f1 = v => v.toLocaleString(undefined, { maximumFractionDigits: 1 });
+    $('ovBigFence').textContent =
+      `参考：箱ひげ図の外れ値の基準は、ネタバレ前が ${f1(sA.highF)} より大きい値、ネタバレ後が ${f1(sB.highF)} より大きい値です。` +
+      'しきい値を基準に合わせたいときは、小数点以下を切り上げた整数を入れてください。';
+  }
+
+  // 一覧：どちらかの日で、しきい値以上になった動画
+  const ids = new Set();
+  for (const [id, v] of A) if (v >= tBefore) ids.add(id);
+  for (const [id, v] of B) if (v >= tAfter) ids.add(id);
+  const items = [...ids].map(id => ({ id, a: A.get(id), b: B.get(id) }));
+  items.sort((x, y) => ((y.b ?? -1) - (x.b ?? -1)) || ((y.a ?? -1) - (x.a ?? -1)));
+  for (const it of items.slice(0, OV_LIST_MAX)) {
     const tr = document.createElement('tr');
-    if (cls) tr.className = cls;
-    tr.appendChild(td(name));
-    tr.appendChild(td(value, 'num'));
-    body.appendChild(tr);
+    const idCell = document.createElement('td');
+    const ia = document.createElement('a');
+    ia.href = '#';
+    ia.title = 'この曲の推移を見る';
+    ia.textContent = it.id;
+    ia.onclick = e => { e.preventDefault(); openSong(it.id); };
+    idCell.appendChild(ia);
+    tr.appendChild(idCell);
+
+    const t = document.createElement('td');
+    const a = document.createElement('a');
+    a.href = 'https://nico.ms/' + encodeURIComponent(it.id);
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.textContent = title.get(it.id) ?? '';
+    t.appendChild(a);
+    tr.appendChild(t);
+
+    tr.appendChild(td(it.a == null ? '—' : L(it.a), 'num'));
+    tr.appendChild(td(it.b == null ? '—' : L(it.b), 'num'));
+    tr.appendChild(td(it.a == null || it.b == null ? '—' : fmtDiff(it.b - it.a), 'num'));
+    const flags = [];
+    if (it.a != null && it.a >= tBefore) flags.push('前');
+    if (it.b != null && it.b >= tAfter) flags.push('後');
+    tr.appendChild(td(flags.join('・')));
+    bodies[2].appendChild(tr);
   }
+
   $('ovBigNote').textContent =
-    `${ov.dA}時点と${ov.dB}時点の、両方に載っている動画について、再生数の差（${ov.dB} − ${ov.dA}）が${OV_DIFF_MIN.toLocaleString()}以上の動画の差を合計しました。` +
-    '「全体の再生数の増加量」は、片方の日にしか載っていない動画の分や、再生数が減った動画の分も含む合計の差なので、割合が100%を超えることがあります。';
+    `外れ値となった動画：ネタバレ前の再生数が${L(tBefore)}以上、または、ネタバレ後の再生数が${L(tAfter)}以上の動画（一覧の「外れ値」の列に、どちらで該当したかを「前」「後」で表示します）。` +
+    '「差」は、ネタバレ後の再生数 − ネタバレ前の再生数で、差の計算には、両方の日に載っている動画だけを使います。' +
+    (items.length > OV_LIST_MAX ? ` 一覧は、ネタバレ後の再生数が多い順に${L(OV_LIST_MAX)}件まで表示しています（該当は${L(items.length)}本）。` : '');
 }
 
 /* ---------- 初期化 ---------- */
@@ -1851,6 +1958,8 @@ async function init() {
   $('ovHistMax').onchange = renderOvHist;
   $('ovBoxOut').onchange = renderOvBox;
   $('ovBoxLog').onchange = renderOvBox;
+  $('ovThAfter').onchange = renderOvBigDiff;
+  $('ovThBefore').onchange = renderOvBigDiff;
   $('reactViewsMin').onchange = renderReact;
   $('reactViewsLow').onchange = renderReact;
   // 最小増加量の数字を変えたら、「最小増加量を指定」を自動で選ぶ
