@@ -28,6 +28,8 @@
   tr.ovRef td { color: #777; font-size: 13px; }
   tr.ovMain td { font-size: 18px; font-weight: bold; }
   tr.ovSub td { font-weight: bold; }
+  #ovTopBox { position: relative; height: 420px; }
+  #ovTopRadios label { margin-right: 10px; white-space: nowrap; }
   details.ovDetails { margin: 16px 0; }
   details.ovDetails > summary { cursor: pointer; font-weight: bold; font-size: 15px; padding: 4px 0; }
   #overallView label { margin-right: 12px; white-space: nowrap; }
@@ -311,6 +313,35 @@
     </div>
   </details>
   <p class="note" id="ovLogNote"></p>
+
+  <h2>6. 上位X個の動画の占める割合</h2>
+  <p class="note">動画ごとに、「ネタバレ前の再生数」と「再生数の差（ネタバレ後の再生数 − ネタバレ前の再生数）」を出し、それぞれ多い順に並べたときの、上位X本が全体に占める割合を見ます。Xは36の倍数で、360まで選べます。</p>
+  <p>上位X本：<span id="ovTopRadios"></span></p>
+  <div class="wrap">
+    <table>
+      <thead><tr><th>項目</th><th>上位X本の再生数の合計</th><th>全体の再生数の合計</th><th>全体に対する割合</th></tr></thead>
+      <tbody id="ovTopBody"></tbody>
+    </table>
+  </div>
+  <p class="note" id="ovTopNote"></p>
+  <p>
+    <label><input type="checkbox" id="ovTopLog"> 縦軸を対数目盛</label>
+    <span class="note">棒をクリックすると、その動画のページが開きます。</span>
+  </p>
+  <div class="wrap"><div id="ovTopBox"><canvas id="ovTopChart"></canvas></div></div>
+  <details class="ovDetails">
+    <summary>上位X本の動画の一覧（それぞれの再生数と、全体に対する割合）をひらく</summary>
+    <div class="wrap">
+      <table>
+        <thead><tr>
+          <th>順位</th>
+          <th>作品ID（ネタバレ前の再生数順）</th><th>曲名</th><th>ネタバレ前の再生数</th><th>全体に対する割合</th>
+          <th>作品ID（再生数の差順）</th><th>曲名</th><th>再生数の差</th><th>全体の差に対する割合</th>
+        </tr></thead>
+        <tbody id="ovTopList"></tbody>
+      </table>
+    </div>
+  </details>
 </div>
 
 <script>
@@ -1541,6 +1572,10 @@ function clearOverall() {
   $('ovBigNote').textContent = '';
   for (const id of ['ovLogBody', 'ovLogBody2', 'ovLogList']) $(id).replaceChildren();
   for (const id of ['ovLogH1', 'ovLogH2', 'ovLogFence', 'ovLogNote']) $(id).textContent = '';
+  $('ovTopBody').replaceChildren();
+  $('ovTopList').replaceChildren();
+  $('ovTopNote').textContent = '';
+  if (ovTopChart) { ovTopChart.destroy(); ovTopChart = null; }
   $('ovBoxSvg').replaceChildren();
   if (ovHistChart) { ovHistChart.destroy(); ovHistChart = null; }
 }
@@ -1580,6 +1615,7 @@ async function renderOverall() {
   renderOvBox();
   renderOvBigDiff();
   renderOvLogOutliers();
+  renderOvTop();
 }
 
 /* 1. 合計の表: 行A（ネタバレ前）と、行B − 行A（ネタバレ後） */
@@ -2082,6 +2118,165 @@ function renderOvLogOutliers() {
     (nItems > OV_LIST_MAX ? ` 一覧は、ネタバレ後の再生数が多い順に${L(OV_LIST_MAX)}件まで表示しています（該当は${L(nItems)}本）。` : '');
 }
 
+/* 6. 上位X本の動画の占める割合 */
+const OV_TOP_STEP = 36;   // Xの刻み
+const OV_TOP_MAX = 360;   // Xの最大
+let ovTopX = OV_TOP_STEP; // 選んでいるX
+let ovTopChart = null;
+
+// Xを選ぶラジオボタン（36, 72, …, 360）
+function buildOvTopRadios() {
+  const box = $('ovTopRadios');
+  box.replaceChildren();
+  for (let x = OV_TOP_STEP; x <= OV_TOP_MAX; x += OV_TOP_STEP) {
+    const l = document.createElement('label');
+    const r = document.createElement('input');
+    r.type = 'radio';
+    r.name = 'ovTopX';
+    r.value = String(x);
+    r.checked = x === ovTopX;
+    r.onchange = () => { ovTopX = x; renderOvTop(); };
+    l.append(r, ' ' + x);
+    box.appendChild(l);
+  }
+}
+
+function renderOvTop() {
+  $('ovTopBody').replaceChildren();
+  $('ovTopList').replaceChildren();
+  $('ovTopNote').textContent = '';
+  if (ovTopChart) { ovTopChart.destroy(); ovTopChart = null; }
+  if (!ov) return;
+
+  const L = n => n.toLocaleString();
+  const pct = (num, den) => (den > 0 ? ((num / den) * 100).toFixed(2) + '%' : '—');
+
+  // 作品ID -> 再生数（各日）、作品ID -> 曲名
+  const A = new Map(), B = new Map(), title = new Map();
+  for (const r of ov.rowsA) if (typeof r.viewCounter === 'number') { A.set(r.contentId, r.viewCounter); title.set(r.contentId, r.title); }
+  for (const r of ov.rowsB) if (typeof r.viewCounter === 'number') { B.set(r.contentId, r.viewCounter); title.set(r.contentId, r.title); }
+
+  // 動画ごとの値。差は、片方の日にしか載っていない動画も含め、載っていない日の再生数を0として出す
+  const before = [], diff = [];
+  for (const id of new Set([...A.keys(), ...B.keys()])) {
+    const a = A.get(id) ?? 0, b = B.get(id) ?? 0;
+    if (A.has(id)) before.push({ id, v: a });
+    diff.push({ id, v: b - a });
+  }
+  before.sort((x, y) => y.v - x.v);
+  diff.sort((x, y) => y.v - x.v);
+
+  const totalBefore = before.reduce((s, o) => s + o.v, 0);
+  const totalDiff = diff.reduce((s, o) => s + o.v, 0); // 1. の表の「ネタバレ後」の行の再生数と同じ
+  const X = ovTopX;
+  const topB = before.slice(0, X), topD = diff.slice(0, X);
+  const sumB = topB.reduce((s, o) => s + o.v, 0);
+  const sumD = topD.reduce((s, o) => s + o.v, 0);
+
+  // 表
+  for (const [name, top, total, fmt] of [
+    ['ネタバレ前の再生数', sumB, totalBefore, L],
+    ['再生数の差（ネタバレ後 − ネタバレ前）', sumD, totalDiff, fmtDiff],
+  ]) {
+    const tr = document.createElement('tr');
+    tr.appendChild(td(`${name}（上位${X}本）`));
+    tr.appendChild(td(fmt(top), 'num'));
+    tr.appendChild(td(fmt(total), 'num'));
+    tr.appendChild(td(pct(top, total), 'num'));
+    $('ovTopBody').appendChild(tr);
+  }
+  const short = topB.length < X || topD.length < X;
+  $('ovTopNote').textContent =
+    'ネタバレ前の再生数の順位と、再生数の差の順位は、別々に並べています。' +
+    '再生数の差は、片方の日にしか載っていない動画も含めて計算します（載っていない日の再生数は0として、差を出します）。' +
+    '全体の再生数の合計は、1. の表の合計と同じ値です。' +
+    '再生数が減った動画や、ネタバレ後の日に載っていない動画は、差がマイナスになるため、再生数の差の割合は、100%を超えることがあります。' +
+    (short ? ` 動画の数がXより少ないため、ある分だけで計算しています（ネタバレ前 ${L(topB.length)}本、差 ${L(topD.length)}本）。` : '');
+
+  // 棒グラフ：縦軸が再生数、横軸が順位。ネタバレ前と、再生数の差の2本の棒
+  const n = Math.max(topB.length, topD.length);
+  const labels = Array.from({ length: n }, (_, i) => String(i + 1));
+  const useLog = $('ovTopLog').checked;
+  const val = o => (o == null ? null : (useLog && o.v <= 0 ? null : o.v));
+  const dataB = Array.from({ length: n }, (_, i) => val(topB[i]));
+  const dataD = Array.from({ length: n }, (_, i) => val(topD[i]));
+  const lists = [topB, topD];
+
+  $('ovTopBox').style.width = n * 18 > 900 ? (n * 18) + 'px' : '100%';
+  ovTopChart = new Chart($('ovTopChart'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        { label: 'ネタバレ前の再生数', data: dataB, backgroundColor: OV_COLORS[0] },
+        { label: '再生数の差（ネタバレ後 − ネタバレ前）', data: dataD, backgroundColor: '#1f77b4' },
+      ],
+    },
+    options: {
+      animation: false,
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        tooltip: {
+          callbacks: {
+            title: ctxs => `${ctxs[0].label}位`,
+            label: c => {
+              const o = lists[c.datasetIndex][c.dataIndex];
+              if (!o) return `${c.dataset.label}: —`;
+              const v = c.datasetIndex === 1 ? fmtDiff(o.v) : L(o.v);
+              return `${c.dataset.label}: ${v}（${o.id} ${title.get(o.id) ?? ''}）`;
+            },
+          },
+        },
+      },
+      scales: {
+        x: { title: { display: true, text: '順位' } },
+        y: useLog
+          ? { type: 'logarithmic', min: 1, title: { display: true, text: '再生数' } }
+          : { beginAtZero: true, title: { display: true, text: '再生数' } },
+      },
+      onClick: (e, els) => {
+        if (!els.length) return;
+        const o = lists[els[0].datasetIndex][els[0].index];
+        if (o) window.open('https://nico.ms/' + encodeURIComponent(o.id), '_blank', 'noopener');
+      },
+    },
+  });
+
+  // 一覧（トグルの中）：順位ごとに、ネタバレ前の再生数順と、再生数の差順の動画
+  const idTitleCells = (tr, o) => {
+    if (!o) { tr.appendChild(td('—')); tr.appendChild(td('—')); return; }
+    const idCell = document.createElement('td');
+    const ia = document.createElement('a');
+    ia.href = '#';
+    ia.title = 'この曲の推移を見る';
+    ia.textContent = o.id;
+    ia.onclick = e => { e.preventDefault(); openSong(o.id); };
+    idCell.appendChild(ia);
+    tr.appendChild(idCell);
+    const t = document.createElement('td');
+    const a = document.createElement('a');
+    a.href = 'https://nico.ms/' + encodeURIComponent(o.id);
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.textContent = title.get(o.id) ?? '';
+    t.appendChild(a);
+    tr.appendChild(t);
+  };
+  for (let i = 0; i < n; i++) {
+    const tr = document.createElement('tr');
+    tr.appendChild(td(i + 1, 'num'));
+    idTitleCells(tr, topB[i]);
+    tr.appendChild(td(topB[i] ? L(topB[i].v) : '—', 'num'));
+    tr.appendChild(td(topB[i] ? pct(topB[i].v, totalBefore) : '—', 'num'));
+    idTitleCells(tr, topD[i]);
+    tr.appendChild(td(topD[i] ? fmtDiff(topD[i].v) : '—', 'num'));
+    tr.appendChild(td(topD[i] ? pct(topD[i].v, totalDiff) : '—', 'num'));
+    $('ovTopList').appendChild(tr);
+  }
+}
+
 /* ---------- 初期化 ---------- */
 async function init() {
   for (const [key, label] of METRICS) {
@@ -2118,6 +2313,8 @@ async function init() {
   $('ovThBefore').onchange = renderOvBigDiff;
   $('ovLogHigh').onchange = renderOvLogOutliers;
   $('ovLogLow').onchange = renderOvLogOutliers;
+  buildOvTopRadios();
+  $('ovTopLog').onchange = renderOvTop;
   $('reactViewsMin').onchange = renderReact;
   $('reactViewsLow').onchange = renderReact;
   // 最小増加量の数字を変えたら、「最小増加量を指定」を自動で選ぶ
