@@ -229,7 +229,14 @@
       <tbody id="ovStatBody"></tbody>
     </table>
   </div>
-  <p class="note">箱は第1四分位から第3四分位まで、箱の中の線は中央値です。ひげは、箱から「四分位範囲の1.5倍」以内にある、いちばん端のデータまで伸びます。点は、それより外にある値（外れ値）です。</p>
+  <p class="note">箱の見方：箱は第1四分位（Q1）から第3四分位（Q3）まで、箱の中の線は中央値です。<br>
+    外れ値の計算方法：<br>
+    1. 四分位範囲 IQR ＝ Q3 − Q1 を求めます。<br>
+    2. 外れ値の基準を、下限 ＝ Q1 − 1.5 × IQR、上限 ＝ Q3 ＋ 1.5 × IQR とします。<br>
+    3. 下限より小さい値、または上限より大きい値を「外れ値」とし、点で表示します。<br>
+    ひげは、外れ値ではないデータのうち、いちばん小さい値といちばん大きい値まで伸びます。そのため、表の「最大値（外れ値を除く）」が、ひげの上端です。<br>
+    四分位は、データを小さい順に並べ、順位と順位の間を直線で補間して求めています（ExcelのQUARTILE.INCや、Pythonのnumpyの標準と同じ方法です）。</p>
+  <p class="note" id="ovBoxFence"></p>
 </div>
 
 <script>
@@ -1414,7 +1421,7 @@ function boxStats(values) {
     else { if (wl === null) wl = v; wh = v; }
   }
   const mean = a.reduce((s, v) => s + v, 0) / n;
-  return { n, min: a[0], q1, med, q3, max: a[n - 1], mean, wl, wh, outliers };
+  return { n, min: a[0], q1, med, q3, max: a[n - 1], mean, wl, wh, outliers, iqr, lowF, highF };
 }
 
 // 再生数を階級ごとに数える。上限を超えた曲は out に数える
@@ -1450,6 +1457,7 @@ function clearOverall() {
   $('ovStatBody').replaceChildren();
   $('ovHistNote').textContent = '';
   $('ovBoxNote').textContent = '';
+  $('ovBoxFence').textContent = '';
   $('ovBoxSvg').replaceChildren();
   if (ovHistChart) { ovHistChart.destroy(); ovHistChart = null; }
 }
@@ -1659,13 +1667,19 @@ function renderOvBox() {
 
   // 統計量の表
   const fmt1 = v => v.toLocaleString(undefined, { maximumFractionDigits: 1 });
+
+  // 実際の外れ値の基準（数値）
+  $('ovBoxFence').textContent = '今回の外れ値の基準：' + items.map(it =>
+    `${it.label}（${it.date}）は、再生数が ${fmt1(it.st.lowF)} より小さい、または ${fmt1(it.st.highF)} より大きい値（四分位範囲＝${fmt1(it.st.iqr)}）`
+  ).join('、') + '。';
   const statRows = [
     ['標本数（動画数）', s => s.n.toLocaleString()],
     ['最小値', s => fmt1(s.min)],
     ['第1四分位', s => fmt1(s.q1)],
     ['中央値', s => fmt1(s.med)],
     ['第3四分位', s => fmt1(s.q3)],
-    ['最大値', s => fmt1(s.max)],
+    ['最大値（外れ値を含む）', s => fmt1(s.max)],
+    ['最大値（外れ値を除く）', s => fmt1(s.wh)],
     ['平均', s => fmt1(s.mean)],
     ['外れ値の数', s => s.outliers.length.toLocaleString()],
   ];
