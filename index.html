@@ -1705,20 +1705,31 @@ function renderOvBox() {
     const hi = 10 ** Math.ceil(Math.log10(Math.max(top, lo * 10)));
     const l0 = Math.log10(lo), l1 = Math.log10(hi);
     y = v => mt + ph * (1 - (Math.log10(Math.max(v, 1)) - l0) / (l1 - l0));
-    for (let e = l0; e <= l1; e++) ticks.push(10 ** e);
-    $('ovBoxNote').textContent = '対数目盛では、再生数が1未満の値は1として描きます。';
+    // 目盛り: 範囲が狭いときは 1〜9 の倍数（100, 200, 300, …）、広いときは間引く
+    const e0 = Math.round(l0), e1 = Math.round(l1);
+    const decades = e1 - e0;
+    const mults = decades <= 3 ? [1, 2, 3, 4, 5, 6, 7, 8, 9] : decades <= 5 ? [1, 2, 5] : [1];
+    for (let e = e0; e < e1; e++) {
+      for (const m of mults) ticks.push({ v: m * 10 ** e, major: m === 1 });
+    }
+    ticks.push({ v: 10 ** e1, major: true });
+    $('ovBoxNote').textContent =
+      '対数目盛では、再生数が1未満の値は1として描きます。目盛りは、10の累乗の間に2〜9の倍数（例：100、200、300、…、1,000）を入れています（範囲が広いときは間引きます）。';
   } else {
     const step = niceStep((top || 1) / 5);
     const t = Math.ceil((top || 1) / step) * step;
     y = v => mt + ph * (1 - v / t);
-    for (let v = 0; v <= t + step / 1000; v += step) ticks.push(v);
+    for (let v = 0; v <= t + step / 1000; v += step) ticks.push({ v, major: true });
     $('ovBoxNote').textContent = '';
   }
 
   // 目盛り線と軸
   for (const t of ticks) {
-    svg.appendChild(svgEl('line', { x1: ml, x2: W - mr, y1: y(t), y2: y(t), stroke: '#e3e3e3' }));
-    svg.appendChild(svgEl('text', { x: ml - 8, y: y(t) + 4, 'text-anchor': 'end', 'font-size': 12, fill: '#444' }, t.toLocaleString()));
+    svg.appendChild(svgEl('line', { x1: ml, x2: W - mr, y1: y(t.v), y2: y(t.v), stroke: t.major ? '#d0d0d0' : '#eeeeee' }));
+    svg.appendChild(svgEl('text', {
+      x: ml - 8, y: y(t.v) + 4, 'text-anchor': 'end',
+      'font-size': t.major ? 12 : 10.5, fill: t.major ? '#333' : '#777',
+    }, t.v.toLocaleString()));
   }
   svg.appendChild(svgEl('line', { x1: ml, x2: ml, y1: mt, y2: mt + ph, stroke: '#333' }));
   svg.appendChild(svgEl('line', { x1: ml, x2: W - mr, y1: mt + ph, y2: mt + ph, stroke: '#333' }));
