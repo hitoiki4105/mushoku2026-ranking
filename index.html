@@ -36,6 +36,8 @@
   #charaView th.chSort:hover { background: #e8eef7; }
   #charaView .arw { font-size: 11px; margin-left: 2px; }
   #chDict { width: 100%; box-sizing: border-box; font-family: monospace; font-size: 13px; }
+  #charaView .mb { border-left: 1px solid #e0e0e0; }
+  #charaView.hideB .gb, #charaView.hideD .gd { display: none; }
   button.chPick { margin-right: 6px; padding: 0 6px; cursor: pointer; font-size: 12px; }
   button.chPick.on { background: #333; color: #fff; }
   #charaView button#chSelAll, #charaView button#chSelNone { margin: 0 4px 0 8px; padding: 4px 8px; cursor: pointer; }
@@ -366,6 +368,11 @@
     <label><input type="radio" name="chExcl" id="chExclNone" checked> 除外なし</label>
     <label><input type="radio" name="chExcl" id="chExcl108"> 再生数上位１０８個のデータを除外</label>
   </p>
+  <p>表示する列：
+    <label><input type="radio" name="chCols" id="chColsB" checked> ネタバレ前</label>
+    <label><input type="radio" name="chCols" id="chColsD"> 差（ネタバレ後 − ネタバレ前）</label>
+    <label><input type="radio" name="chCols" id="chColsBoth"> 両方</label>
+  </p>
   <p><label><input type="checkbox" id="chUseDict" checked> スラッシュのないタイトルは、辞書を使ってタイトル全体から拾う</label></p>
 
   <details class="ovDetails">
@@ -383,28 +390,28 @@
           <th rowspan="3">順位</th><th rowspan="3">キャラ名</th>
           <th rowspan="3" class="chSort" data-k="cnt">使用された動画数<br>（両日の合計・重複なし）<span class="arw"></span></th>
           <th rowspan="3" class="chSort" data-k="tag">タグ付与数（％）<span class="arw"></span></th>
-          <th class="grp" colspan="12">ネタバレ前</th>
-          <th class="grp" colspan="12">差（ネタバレ後 − ネタバレ前）</th>
+          <th class="grp gb mb" colspan="12">ネタバレ前</th>
+          <th class="grp gd mb" colspan="12">差（ネタバレ後 − ネタバレ前）</th>
         </tr>
         <tr>
-          <th class="grp" colspan="3">再生数</th>
-          <th class="grp" colspan="3">いいね数</th>
-          <th class="grp" colspan="3">マイリス数</th>
-          <th class="grp" colspan="3">コメント数</th>
-          <th class="grp" colspan="3">再生数</th>
-          <th class="grp" colspan="3">いいね数</th>
-          <th class="grp" colspan="3">マイリス数</th>
-          <th class="grp" colspan="3">コメント数</th>
+          <th class="grp gb mb" colspan="3">再生数</th>
+          <th class="grp gb mb" colspan="3">いいね数</th>
+          <th class="grp gb mb" colspan="3">マイリス数</th>
+          <th class="grp gb mb" colspan="3">コメント数</th>
+          <th class="grp gd mb" colspan="3">再生数</th>
+          <th class="grp gd mb" colspan="3">いいね数</th>
+          <th class="grp gd mb" colspan="3">マイリス数</th>
+          <th class="grp gd mb" colspan="3">コメント数</th>
         </tr>
         <tr>
-          <th class="chSort" data-k="b_view_sum">合計<span class="arw"></span></th><th class="chSort" data-k="b_view_med">中央値<span class="arw"></span></th><th class="chSort" data-k="b_view_avg">平均<span class="arw"></span></th>
-          <th class="chSort" data-k="b_like_sum">合計<span class="arw"></span></th><th class="chSort" data-k="b_like_med">中央値<span class="arw"></span></th><th class="chSort" data-k="b_like_avg">平均<span class="arw"></span></th>
-          <th class="chSort" data-k="b_mylist_sum">合計<span class="arw"></span></th><th class="chSort" data-k="b_mylist_med">中央値<span class="arw"></span></th><th class="chSort" data-k="b_mylist_avg">平均<span class="arw"></span></th>
-          <th class="chSort" data-k="b_comment_sum">合計<span class="arw"></span></th><th class="chSort" data-k="b_comment_med">中央値<span class="arw"></span></th><th class="chSort" data-k="b_comment_avg">平均<span class="arw"></span></th>
-          <th class="chSort" data-k="d_view_sum">合計<span class="arw"></span></th><th class="chSort" data-k="d_view_med">中央値<span class="arw"></span></th><th class="chSort" data-k="d_view_avg">平均<span class="arw"></span></th>
-          <th class="chSort" data-k="d_like_sum">合計<span class="arw"></span></th><th class="chSort" data-k="d_like_med">中央値<span class="arw"></span></th><th class="chSort" data-k="d_like_avg">平均<span class="arw"></span></th>
-          <th class="chSort" data-k="d_mylist_sum">合計<span class="arw"></span></th><th class="chSort" data-k="d_mylist_med">中央値<span class="arw"></span></th><th class="chSort" data-k="d_mylist_avg">平均<span class="arw"></span></th>
-          <th class="chSort" data-k="d_comment_sum">合計<span class="arw"></span></th><th class="chSort" data-k="d_comment_med">中央値<span class="arw"></span></th><th class="chSort" data-k="d_comment_avg">平均<span class="arw"></span></th>
+          <th class="chSort gb mb" data-k="b_view_sum">合計<span class="arw"></span></th><th class="chSort gb" data-k="b_view_med">中央値<span class="arw"></span></th><th class="chSort gb" data-k="b_view_avg">平均<span class="arw"></span></th>
+          <th class="chSort gb mb" data-k="b_like_sum">合計<span class="arw"></span></th><th class="chSort gb" data-k="b_like_med">中央値<span class="arw"></span></th><th class="chSort gb" data-k="b_like_avg">平均<span class="arw"></span></th>
+          <th class="chSort gb mb" data-k="b_mylist_sum">合計<span class="arw"></span></th><th class="chSort gb" data-k="b_mylist_med">中央値<span class="arw"></span></th><th class="chSort gb" data-k="b_mylist_avg">平均<span class="arw"></span></th>
+          <th class="chSort gb mb" data-k="b_comment_sum">合計<span class="arw"></span></th><th class="chSort gb" data-k="b_comment_med">中央値<span class="arw"></span></th><th class="chSort gb" data-k="b_comment_avg">平均<span class="arw"></span></th>
+          <th class="chSort gd mb" data-k="d_view_sum">合計<span class="arw"></span></th><th class="chSort gd" data-k="d_view_med">中央値<span class="arw"></span></th><th class="chSort gd" data-k="d_view_avg">平均<span class="arw"></span></th>
+          <th class="chSort gd mb" data-k="d_like_sum">合計<span class="arw"></span></th><th class="chSort gd" data-k="d_like_med">中央値<span class="arw"></span></th><th class="chSort gd" data-k="d_like_avg">平均<span class="arw"></span></th>
+          <th class="chSort gd mb" data-k="d_mylist_sum">合計<span class="arw"></span></th><th class="chSort gd" data-k="d_mylist_med">中央値<span class="arw"></span></th><th class="chSort gd" data-k="d_mylist_avg">平均<span class="arw"></span></th>
+          <th class="chSort gd mb" data-k="d_comment_sum">合計<span class="arw"></span></th><th class="chSort gd" data-k="d_comment_med">中央値<span class="arw"></span></th><th class="chSort gd" data-k="d_comment_avg">平均<span class="arw"></span></th>
         </tr>
       </thead>
       <tbody id="chBody"></tbody>
@@ -2711,7 +2718,7 @@ function chDrawRows() {
   const L = n => n.toLocaleString();
   const f1 = v => v.toLocaleString(undefined, { maximumFractionDigits: 1 });
   const sg1 = v => (v >= 0 ? '+' : '') + f1(v);
-  const cell = (v, fmt) => td(v == null ? '—' : fmt(v), 'num');
+  const cell = (v, fmt, cls = '') => td(v == null ? '—' : fmt(v), 'num ' + cls);
   for (const s of rows) {
     const tr = document.createElement('tr');
     tr.appendChild(td(s.rank, 'num'));
@@ -2726,14 +2733,14 @@ function chDrawRows() {
     tr.appendChild(td(L(s.cnt), 'num'));
     tr.appendChild(td(s.hasTags ? `${L(s.tag)}（${((s.tag / s.cnt) * 100).toFixed(1)}%）` : '—', 'num'));
     for (const m of CH_METRICS) {
-      tr.appendChild(cell(s[`b_${m.id}_sum`], L));
-      tr.appendChild(cell(s[`b_${m.id}_med`], f1));
-      tr.appendChild(cell(s[`b_${m.id}_avg`], f1));
+      tr.appendChild(cell(s[`b_${m.id}_sum`], L, 'gb mb'));
+      tr.appendChild(cell(s[`b_${m.id}_med`], f1, 'gb'));
+      tr.appendChild(cell(s[`b_${m.id}_avg`], f1, 'gb'));
     }
     for (const m of CH_METRICS) {
-      tr.appendChild(cell(s[`d_${m.id}_sum`], v => fmtDiff(v)));
-      tr.appendChild(cell(s[`d_${m.id}_med`], sg1));
-      tr.appendChild(cell(s[`d_${m.id}_avg`], sg1));
+      tr.appendChild(cell(s[`d_${m.id}_sum`], v => fmtDiff(v), 'gd mb'));
+      tr.appendChild(cell(s[`d_${m.id}_med`], sg1, 'gd'));
+      tr.appendChild(cell(s[`d_${m.id}_avg`], sg1, 'gd'));
     }
     body.appendChild(tr);
   }
@@ -2880,6 +2887,15 @@ async function init() {
   $('chUseDict').onchange = renderChara;
   $('chExclNone').onchange = renderChara;
   $('chExcl108').onchange = renderChara;
+  const applyCols = () => {
+    const b = $('chColsB').checked, d = $('chColsD').checked;
+    $('charaView').classList.toggle('hideB', d);
+    $('charaView').classList.toggle('hideD', b);
+    if ((d && chSort.k.startsWith('b_')) || (b && chSort.k.startsWith('d_'))) { chSort.k = 'cnt'; chSort.dir = -1; }
+    if (chRows.length) chDrawRows();
+  };
+  for (const id of ['chColsB', 'chColsD', 'chColsBoth']) $(id).onchange = applyCols;
+  applyCols();
   $('chSelAll').onclick = () => { for (const s of chRows) chSel.add(s.key); chDrawRows(); };
   $('chSelNone').onclick = () => { chSel.clear(); chDrawRows(); };
   for (const id of ['chBoxMetric', 'chBoxBefore', 'chBoxDiff', 'chBoxOut', 'chBoxLog']) $(id).onchange = chDrawBox;
