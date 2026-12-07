@@ -36,6 +36,9 @@
   #charaView th.chSort:hover { background: #e8eef7; }
   #charaView .arw { font-size: 11px; margin-left: 2px; }
   #chDict { width: 100%; box-sizing: border-box; font-family: monospace; font-size: 13px; }
+  button.chPick { margin-right: 6px; padding: 0 6px; cursor: pointer; font-size: 12px; }
+  button.chPick.on { background: #333; color: #fff; }
+  #charaView button#chSelAll, #charaView button#chSelNone { margin: 0 4px 0 8px; padding: 4px 8px; cursor: pointer; }
   th.grp { text-align: center; border-bottom: 1px solid #999; background: #f4f4f4; }
   details.ovDetails { margin: 16px 0; }
   details.ovDetails > summary { cursor: pointer; font-weight: bold; font-size: 15px; padding: 4px 0; }
@@ -353,7 +356,7 @@
 
 <!-- キャラ別分析 -->
 <div id="charaView" hidden>
-  <p class="note">動画のタイトルの「／」（スラッシュ）の後ろに書かれた合成音声キャラ名（例：「走錨 / Mo Xu, 宵音ムリ, Mai」なら Mo Xu・宵音ムリ・Mai）を拾って、キャラ名ごとに、再生数の合計・中央値・1動画あたりの平均・動画数を出します。動画数が多い順に、上位100キャラを表示します。「ネタバレ前」と「再生数の差（ネタバレ後 − ネタバレ前）」の2つを並べます。</p>
+  <p class="note">動画のタイトルの「／」（スラッシュ）の後ろに書かれた合成音声キャラ名（例：「走錨 / Mo Xu, 宵音ムリ, Mai」なら Mo Xu・宵音ムリ・Mai）を拾って、キャラ名ごとに、再生数の合計・中央値・1動画あたりの平均・動画数を出します。動画数が多い順に、上位100キャラを表示します。「ネタバレ前」と「差（ネタバレ後 − ネタバレ前）」の2つを並べ、それぞれ再生数・いいね数・マイリス数・コメント数について、合計・中央値・平均を出します。キャラ名の横のボタンで選んだキャラは、表の下に箱ひげ図で表示されます。</p>
   <p>
     <label>ネタバレ前の日 <input type="date" id="chBefore" value="2026-11-23"></label>
     <label>ネタバレ後の日 <input type="date" id="chAfter" value="2026-11-29"></label>
@@ -377,21 +380,51 @@
     <table>
       <thead>
         <tr>
-          <th rowspan="2">順位</th><th rowspan="2">キャラ名</th>
-          <th rowspan="2" class="chSort" data-k="cnt">使用された動画数<br>（両日の合計・重複なし）<span class="arw"></span></th>
-          <th rowspan="2" class="chSort" data-k="tag">タグ付与数（％）<span class="arw"></span></th>
-          <th class="grp" colspan="3">ネタバレ前</th>
-          <th class="grp" colspan="3">再生数の差（ネタバレ後 − ネタバレ前）</th>
+          <th rowspan="3">順位</th><th rowspan="3">キャラ名</th>
+          <th rowspan="3" class="chSort" data-k="cnt">使用された動画数<br>（両日の合計・重複なし）<span class="arw"></span></th>
+          <th rowspan="3" class="chSort" data-k="tag">タグ付与数（％）<span class="arw"></span></th>
+          <th class="grp" colspan="12">ネタバレ前</th>
+          <th class="grp" colspan="12">差（ネタバレ後 − ネタバレ前）</th>
         </tr>
         <tr>
-          <th class="chSort" data-k="bSum">再生数の合計<span class="arw"></span></th><th class="chSort" data-k="bMed">中央値<span class="arw"></span></th><th class="chSort" data-k="bAvg">平均<span class="arw"></span></th>
-          <th class="chSort" data-k="dSum">再生数の合計<span class="arw"></span></th><th class="chSort" data-k="dMed">中央値<span class="arw"></span></th><th class="chSort" data-k="dAvg">平均<span class="arw"></span></th>
+          <th class="grp" colspan="3">再生数</th>
+          <th class="grp" colspan="3">いいね数</th>
+          <th class="grp" colspan="3">マイリス数</th>
+          <th class="grp" colspan="3">コメント数</th>
+          <th class="grp" colspan="3">再生数</th>
+          <th class="grp" colspan="3">いいね数</th>
+          <th class="grp" colspan="3">マイリス数</th>
+          <th class="grp" colspan="3">コメント数</th>
+        </tr>
+        <tr>
+          <th class="chSort" data-k="b_view_sum">合計<span class="arw"></span></th><th class="chSort" data-k="b_view_med">中央値<span class="arw"></span></th><th class="chSort" data-k="b_view_avg">平均<span class="arw"></span></th>
+          <th class="chSort" data-k="b_like_sum">合計<span class="arw"></span></th><th class="chSort" data-k="b_like_med">中央値<span class="arw"></span></th><th class="chSort" data-k="b_like_avg">平均<span class="arw"></span></th>
+          <th class="chSort" data-k="b_mylist_sum">合計<span class="arw"></span></th><th class="chSort" data-k="b_mylist_med">中央値<span class="arw"></span></th><th class="chSort" data-k="b_mylist_avg">平均<span class="arw"></span></th>
+          <th class="chSort" data-k="b_comment_sum">合計<span class="arw"></span></th><th class="chSort" data-k="b_comment_med">中央値<span class="arw"></span></th><th class="chSort" data-k="b_comment_avg">平均<span class="arw"></span></th>
+          <th class="chSort" data-k="d_view_sum">合計<span class="arw"></span></th><th class="chSort" data-k="d_view_med">中央値<span class="arw"></span></th><th class="chSort" data-k="d_view_avg">平均<span class="arw"></span></th>
+          <th class="chSort" data-k="d_like_sum">合計<span class="arw"></span></th><th class="chSort" data-k="d_like_med">中央値<span class="arw"></span></th><th class="chSort" data-k="d_like_avg">平均<span class="arw"></span></th>
+          <th class="chSort" data-k="d_mylist_sum">合計<span class="arw"></span></th><th class="chSort" data-k="d_mylist_med">中央値<span class="arw"></span></th><th class="chSort" data-k="d_mylist_avg">平均<span class="arw"></span></th>
+          <th class="chSort" data-k="d_comment_sum">合計<span class="arw"></span></th><th class="chSort" data-k="d_comment_med">中央値<span class="arw"></span></th><th class="chSort" data-k="d_comment_avg">平均<span class="arw"></span></th>
         </tr>
       </thead>
       <tbody id="chBody"></tbody>
     </table>
   </div>
   <p class="note" id="chNote"></p>
+
+  <h2 style="font-size:18px;margin:28px 0 4px">選んだキャラの箱ひげ図</h2>
+  <p>表のキャラ名の横のボタン（＋／✓）で、表示するキャラを選びます（複数選べます）。
+    <button id="chSelAll" type="button">全選択</button><button id="chSelNone" type="button">全解除</button></p>
+  <p>
+    <label>項目 <select id="chBoxMetric"><option value="view">再生数</option><option value="like">いいね数</option><option value="mylist">マイリス数</option><option value="comment">コメント数</option></select></label>
+    <label><input type="radio" name="chBoxKind" id="chBoxBefore" checked> ネタバレ前</label>
+    <label><input type="radio" name="chBoxKind" id="chBoxDiff"> 差（ネタバレ後 − ネタバレ前）</label>
+    <label><input type="checkbox" id="chBoxOut" checked> 外れ値を表示</label>
+    <label><input type="checkbox" id="chBoxLog"> 縦軸を対数目盛（ネタバレ前のみ）</label>
+    <span id="chBoxMsg" class="note"></span>
+  </p>
+  <div class="wrap"><svg id="chBoxSvg" style="display:none;max-width:none"></svg></div>
+  <p class="note">箱は第1四分位〜第3四分位、箱の中の線は中央値、ひげは外れ値でないデータの両端です（外れ値の基準は、全体の箱ひげ図と同じで、四分位範囲の1.5倍）。横軸のカッコ内は動画数です。箱にカーソルを合わせると、数値が出ます。箱は、表の並べ順に並びます。</p>
 
   <details class="ovDetails">
     <summary>辞書にない候補（タイトルの【】や feat. の後ろにある語）をひらく</summary>
@@ -2339,6 +2372,13 @@ function renderOvTop() {
 const CHARA_EXCL = 108;                      // 「除外」するデータの本数（ネタバレ前の再生数・再生数の差、それぞれの上位）
 const CHARA_TOP = 100;                       // 表示するキャラの数
 const CHARA_DICT_KEY = 'mushoku_chara_dict_v1';
+const CH_METRICS = [
+  { id: 'view', label: '再生数', field: 'viewCounter' },
+  { id: 'like', label: 'いいね数', field: 'likeCounter' },
+  { id: 'mylist', label: 'マイリス数', field: 'mylistCounter' },
+  { id: 'comment', label: 'コメント数', field: 'commentCounter' },
+];
+const chEmpty = () => Object.fromEntries(CH_METRICS.map(m => [m.id, []]));
 // キャラ名の辞書の初期値（1行に1キャラ。「キャラ名=別名1,別名2」）
 const CHARA_DEFAULT_DICT = `初音ミク=ミク,miku,hatsune miku
 鏡音リン
@@ -2510,6 +2550,13 @@ async function renderChara() {
   const A = new Map(), B = new Map(), title = new Map();
   for (const r of rowsA) if (typeof r.viewCounter === 'number') { A.set(r.contentId, r.viewCounter); title.set(r.contentId, r.title); }
   for (const r of rowsB) if (typeof r.viewCounter === 'number') { B.set(r.contentId, r.viewCounter); title.set(r.contentId, r.title); }
+  // 項目ごと（再生数・いいね数・マイリス数・コメント数）の、動画ごとの値
+  const MA = {}, MB = {};
+  for (const m of CH_METRICS) {
+    MA[m.id] = new Map(); MB[m.id] = new Map();
+    for (const r of rowsA) if (typeof r[m.field] === 'number') MA[m.id].set(r.contentId, r[m.field]);
+    for (const r of rowsB) if (typeof r[m.field] === 'number') MB[m.id].set(r.contentId, r[m.field]);
+  }
 
   // タグ（作品ID -> 名前の候補の集合）。空白で区切られたタグが並んでいる場合に備えて、隣り合う語をつなげた形も入れる
   const tagSets = new Map();
@@ -2540,7 +2587,7 @@ async function renderChara() {
   const stat = new Map();
   const entry = (key, h) => {
     let st = stat.get(key);
-    if (!st) { st = { key, name: h.name, fixed: false, keys: new Set(), forms: new Map(), cnt: 0, tag: 0, before: [], diff: [] }; stat.set(key, st); }
+    if (!st) { st = { key, name: h.name, fixed: false, keys: new Set(), forms: new Map(), cnt: 0, tag: 0, before: chEmpty(), diff: chEmpty() }; stat.set(key, st); }
     if (h.fixed) { st.name = h.name; st.fixed = true; }
     for (const k of h.keys) st.keys.add(k);
     return st;
@@ -2572,8 +2619,11 @@ async function renderChara() {
       if (!h.fixed) st.forms.set(h.name, (st.forms.get(h.name) ?? 0) + 1);
       st.cnt++;
       if (tagSet && [...h.keys].some(k => tagSet.has(k))) st.tag++;
-      if (A.has(id)) st.before.push(A.get(id));
-      if (A.has(id) && B.has(id)) st.diff.push(B.get(id) - A.get(id));
+      for (const m of CH_METRICS) {
+        const a = MA[m.id].get(id), b = MB[m.id].get(id);
+        if (a !== undefined) st.before[m.id].push(a);
+        if (a !== undefined && b !== undefined) st.diff[m.id].push(b - a);
+      }
     }
     // 辞書にない候補
     for (const tok of chTokens(raw)) {
@@ -2594,12 +2644,13 @@ async function renderChara() {
   const sum = a => a.reduce((s, x) => s + x, 0);
   top.forEach((s, i) => {
     s.rank = i + 1;
-    s.bSum = s.before.length ? sum(s.before) : null;
-    s.bMed = chMedian(s.before);
-    s.bAvg = chMean(s.before);
-    s.dSum = s.diff.length ? sum(s.diff) : null;
-    s.dMed = chMedian(s.diff);
-    s.dAvg = chMean(s.diff);
+    for (const m of CH_METRICS) {
+      for (const [g, arr] of [['b', s.before[m.id]], ['d', s.diff[m.id]]]) {
+        s[`${g}_${m.id}_sum`] = arr.length ? sum(arr) : null;
+        s[`${g}_${m.id}_med`] = chMedian(arr);
+        s[`${g}_${m.id}_avg`] = chMean(arr);
+      }
+    }
     s.hasTags = hasTags;
   });
   chRows = top;
@@ -2625,6 +2676,8 @@ async function renderChara() {
 
 // 表の並べ替えと描画
 let chRows = [];
+let chShown = [];            // 表に表示している順のキャラ
+const chSel = new Set();     // 箱ひげ図に表示するキャラ（key）
 const chSort = { k: 'cnt', dir: -1 }; // dir: -1 = 多い順
 function chDrawRows() {
   const body = $('chBody');
@@ -2644,20 +2697,108 @@ function chDrawRows() {
   for (const s of rows) {
     const tr = document.createElement('tr');
     tr.appendChild(td(s.rank, 'num'));
-    tr.appendChild(td(s.name));
+    const nameTd = document.createElement('td');
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'chPick'; btn.title = '箱ひげ図に表示する／しない';
+    const paint = () => { const on = chSel.has(s.key); btn.classList.toggle('on', on); btn.textContent = on ? '✓' : '＋'; };
+    paint();
+    btn.onclick = () => { if (chSel.has(s.key)) chSel.delete(s.key); else chSel.add(s.key); paint(); chDrawBox(); };
+    nameTd.append(btn, s.name);
+    tr.appendChild(nameTd);
     tr.appendChild(td(L(s.cnt), 'num'));
     tr.appendChild(td(s.hasTags ? `${L(s.tag)}（${((s.tag / s.cnt) * 100).toFixed(1)}%）` : '—', 'num'));
-    tr.appendChild(cell(s.bSum, L));
-    tr.appendChild(cell(s.bMed, f1));
-    tr.appendChild(cell(s.bAvg, f1));
-    tr.appendChild(cell(s.dSum, v => fmtDiff(v)));
-    tr.appendChild(cell(s.dMed, sg1));
-    tr.appendChild(cell(s.dAvg, sg1));
+    for (const m of CH_METRICS) {
+      tr.appendChild(cell(s[`b_${m.id}_sum`], L));
+      tr.appendChild(cell(s[`b_${m.id}_med`], f1));
+      tr.appendChild(cell(s[`b_${m.id}_avg`], f1));
+    }
+    for (const m of CH_METRICS) {
+      tr.appendChild(cell(s[`d_${m.id}_sum`], v => fmtDiff(v)));
+      tr.appendChild(cell(s[`d_${m.id}_med`], sg1));
+      tr.appendChild(cell(s[`d_${m.id}_avg`], sg1));
+    }
     body.appendChild(tr);
   }
   for (const th of document.querySelectorAll('#charaView th.chSort')) {
     th.querySelector('.arw').textContent = th.dataset.k === k ? (dir < 0 ? '▼' : '▲') : '';
   }
+  chShown = rows;
+  chDrawBox();
+}
+
+// 選んだキャラの箱ひげ図
+function chDrawBox() {
+  const svg = $('chBoxSvg'), msg = $('chBoxMsg');
+  svg.replaceChildren();
+  const mid = $('chBoxMetric').value, diff = $('chBoxDiff').checked, showOut = $('chBoxOut').checked;
+  $('chBoxLog').disabled = diff;
+  const useLog = !diff && $('chBoxLog').checked;
+  const label = CH_METRICS.find(m => m.id === mid).label + (diff ? 'の差' : '');
+  const items = [];
+  for (const s of chShown) {
+    if (!chSel.has(s.key)) continue;
+    const arr = (diff ? s.diff : s.before)[mid];
+    const st = arr.length ? boxStats(arr) : null;
+    if (st) items.push({ s, st });
+  }
+  if (!items.length) {
+    svg.style.display = 'none';
+    msg.textContent = '表のキャラ名の横のボタンで、キャラを選んでください。';
+    return;
+  }
+  msg.textContent = `${items.length}キャラを表示しています。`;
+  const slot = 64, ml = 90, mr = 20, mt = 20, mb = 130, ph = 400;
+  const W = ml + mr + Math.max(560, slot * items.length), H = mt + ph + mb, pw = W - ml - mr;
+  svg.style.display = '';
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('width', W); svg.setAttribute('height', H);
+  let top = -Infinity, bottom = Infinity;
+  for (const { st } of items) {
+    top = Math.max(top, showOut ? st.max : st.wh);
+    bottom = Math.min(bottom, showOut ? st.min : st.wl);
+  }
+  let y, ticks = [];
+  if (useLog) {
+    const lo = 10 ** Math.floor(Math.log10(Math.max(1, bottom)));
+    const hi = 10 ** Math.ceil(Math.log10(Math.max(top, lo * 10)));
+    const l0 = Math.log10(lo), l1 = Math.log10(hi);
+    y = v => mt + ph * (1 - (Math.log10(Math.max(v, 1)) - l0) / (l1 - l0));
+    const mults = (l1 - l0) <= 3 ? [1, 2, 3, 4, 5, 6, 7, 8, 9] : (l1 - l0) <= 5 ? [1, 2, 5] : [1];
+    for (let e = Math.round(l0); e < Math.round(l1); e++) for (const m of mults) ticks.push({ v: m * 10 ** e, major: m === 1 });
+    ticks.push({ v: hi, major: true });
+  } else {
+    top = Math.max(top, 0); bottom = Math.min(bottom, 0);
+    const step = Math.max(1, niceStep(((top - bottom) || 1) / 6));
+    const t0 = Math.floor(bottom / step) * step, t1 = Math.max(Math.ceil(top / step) * step, t0 + step);
+    y = v => mt + ph * (1 - (v - t0) / (t1 - t0));
+    for (let v = t0; v <= t1 + step / 1000; v += step) ticks.push({ v, major: true });
+  }
+  for (const t of ticks) {
+    svg.appendChild(svgEl('line', { x1: ml, x2: W - mr, y1: y(t.v), y2: y(t.v), stroke: t.major ? '#d0d0d0' : '#eeeeee' }));
+    svg.appendChild(svgEl('text', { x: ml - 8, y: y(t.v) + 4, 'text-anchor': 'end', 'font-size': t.major ? 12 : 10.5, fill: t.major ? '#333' : '#777' }, t.v.toLocaleString()));
+  }
+  if (!useLog && y(0) >= mt && y(0) <= mt + ph) svg.appendChild(svgEl('line', { x1: ml, x2: W - mr, y1: y(0), y2: y(0), stroke: '#333' }));
+  svg.appendChild(svgEl('line', { x1: ml, x2: ml, y1: mt, y2: mt + ph, stroke: '#333' }));
+  svg.appendChild(svgEl('line', { x1: ml, x2: W - mr, y1: mt + ph, y2: mt + ph, stroke: '#333' }));
+  svg.appendChild(svgEl('text', { x: 18, y: mt + ph / 2, 'text-anchor': 'middle', 'font-size': 13, fill: '#444', transform: `rotate(-90 18 ${mt + ph / 2})` }, label));
+  const color = diff ? '#1f77b4' : OV_COLORS[0];
+  const f1 = v => v.toLocaleString(undefined, { maximumFractionDigits: 1 });
+  items.forEach(({ s, st }, i) => {
+    const cx = ml + (pw * (i + 0.5)) / items.length, bw = Math.min(40, slot * 0.6), stroke = '#333';
+    const g = svgEl('g');
+    g.appendChild(svgEl('title', {}, `${s.name}（${st.n.toLocaleString()}本）\n最大 ${f1(st.max)} ／ ひげ上端 ${f1(st.wh)}\n第3四分位 ${f1(st.q3)} ／ 中央値 ${f1(st.med)} ／ 第1四分位 ${f1(st.q1)}\nひげ下端 ${f1(st.wl)} ／ 最小 ${f1(st.min)}\n平均 ${f1(st.mean)} ／ 外れ値 ${st.outliers.length}本`));
+    g.appendChild(svgEl('line', { x1: cx, x2: cx, y1: y(st.wh), y2: y(st.q3), stroke }));
+    g.appendChild(svgEl('line', { x1: cx, x2: cx, y1: y(st.q1), y2: y(st.wl), stroke }));
+    g.appendChild(svgEl('line', { x1: cx - bw / 4, x2: cx + bw / 4, y1: y(st.wh), y2: y(st.wh), stroke }));
+    g.appendChild(svgEl('line', { x1: cx - bw / 4, x2: cx + bw / 4, y1: y(st.wl), y2: y(st.wl), stroke }));
+    g.appendChild(svgEl('rect', { x: cx - bw / 2, y: y(st.q3), width: bw, height: Math.max(1, y(st.q1) - y(st.q3)), fill: color, 'fill-opacity': 0.35, stroke }));
+    g.appendChild(svgEl('line', { x1: cx - bw / 2, x2: cx + bw / 2, y1: y(st.med), y2: y(st.med), stroke: '#000', 'stroke-width': 2 }));
+    if (showOut) st.outliers.forEach((v, k) => {
+      g.appendChild(svgEl('circle', { cx: cx + (((k * 7919) % 21) - 10), cy: y(v), r: 2, fill: color, 'fill-opacity': 0.6 }));
+    });
+    svg.appendChild(g);
+    const ly = mt + ph + 14;
+    svg.appendChild(svgEl('text', { x: cx, y: ly, 'text-anchor': 'end', 'font-size': 12, fill: '#222', transform: `rotate(-40 ${cx} ${ly})` }, `${s.name}（${st.n.toLocaleString()}）`));
+  });
 }
 
 // 辞書の保存・読み込み
@@ -2721,6 +2862,9 @@ async function init() {
   $('chUseDict').onchange = renderChara;
   $('chExclNone').onchange = renderChara;
   $('chExcl108').onchange = renderChara;
+  $('chSelAll').onclick = () => { for (const s of chRows) chSel.add(s.key); chDrawRows(); };
+  $('chSelNone').onclick = () => { chSel.clear(); chDrawRows(); };
+  for (const id of ['chBoxMetric', 'chBoxBefore', 'chBoxDiff', 'chBoxOut', 'chBoxLog']) $(id).onchange = chDrawBox;
   for (const th of document.querySelectorAll('#charaView th.chSort')) {
     th.onclick = () => {
       const k = th.dataset.k;
