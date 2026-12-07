@@ -350,16 +350,17 @@
 
 <!-- キャラ別分析 -->
 <div id="charaView" hidden>
-  <p class="note">動画のタイトルに含まれるキャラ名を拾って、キャラ名ごとに、再生数の合計・中央値・1動画あたりの平均・動画数を出します。動画数が多い順に、上位100キャラを表示します。「ネタバレ前」と「再生数の差（ネタバレ後 − ネタバレ前）」の2つを並べます。</p>
+  <p class="note">動画のタイトルの「／」（スラッシュ）の後ろに書かれた合成音声キャラ名（例：「走錨 / Mo Xu, 宵音ムリ, Mai」なら Mo Xu・宵音ムリ・Mai）を拾って、キャラ名ごとに、再生数の合計・中央値・1動画あたりの平均・動画数を出します。動画数が多い順に、上位100キャラを表示します。「ネタバレ前」と「再生数の差（ネタバレ後 − ネタバレ前）」の2つを並べます。</p>
   <p>
     <label>ネタバレ前の日 <input type="date" id="chBefore" value="2026-11-23"></label>
     <label>ネタバレ後の日 <input type="date" id="chAfter" value="2026-11-29"></label>
     <span id="chMsg"></span>
   </p>
+  <p><label><input type="checkbox" id="chUseDict" checked> スラッシュのないタイトルは、辞書を使ってタイトル全体から拾う</label></p>
 
   <details class="ovDetails">
     <summary>キャラ名の辞書（キャラ名の追加・修正はここでします）をひらく</summary>
-    <p class="note">タイトルの中に、この辞書の名前や別名がある動画を、そのキャラの動画として数えます。1行に1キャラで、「キャラ名＝別名1,別名2」の形で書きます（別名がなければ、キャラ名だけ）。名前を変えたら、欄の外をクリックすると、表が計算し直されます。辞書は、このブラウザに保存されます。<br>
+    <p class="note">辞書は、拾い漏れを補うためのものです。(1) スラッシュの後ろの名前が、辞書の名前や別名と合うときは、辞書のキャラ名にまとめます（「ミク」→「初音ミク」など、表記ゆれの統一）。(2) スラッシュのないタイトルは、上の欄にチェックがあれば、この辞書の名前や別名がタイトルのどこかにある動画を、そのキャラの動画として数えます。辞書にない名前も、スラッシュの後ろにあればそのまま数えます。1行に1キャラで、「キャラ名＝別名1,別名2」の形で書きます（別名がなければ、キャラ名だけ）。名前を変えたら、欄の外をクリックすると、表が計算し直されます。辞書は、このブラウザに保存されます。<br>
       短い名前（「ミク」「テト」など）は、前後にカタカナが続くとき（「ミクロ」「テトリス」など）は数えません。英数字の名前も、前後に英数字が続くときは数えません。大文字・小文字と、全角・半角の違いは、区別しません。</p>
     <textarea id="chDict" rows="16" spellcheck="false"></textarea>
     <p><button id="chDictReset" type="button">辞書を初期状態に戻す</button></p>
@@ -2432,6 +2433,16 @@ function parseCharaDict(text) {
   return out;
 }
 
+// タイトルの最後の「／」の後ろから、キャラ名の一覧を取り出す（スラッシュがなければ null）
+function chSlashNames(title) {
+  const s = String(title);
+  const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('／'));
+  if (i < 0) return null;
+  return s.slice(i + 1).split(/[,，、&＆×]/)
+    .map(x => x.trim().replace(/\s+/g, ' '))
+    .filter(x => x && x.length <= 30 && !/^[0-9\s]+$/.test(x));
+}
+
 const chMedian = a => {
   if (!a.length) return null;
   const v = [...a].sort((x, y) => x - y);
@@ -2486,30 +2497,53 @@ async function renderChara() {
   for (const r of rowsB) if (typeof r.viewCounter === 'number') { B.set(r.contentId, r.viewCounter); title.set(r.contentId, r.title); }
 
   const dict = parseCharaDict($('chDict').value);
-  if (!dict.length) { msg.textContent = 'キャラ名の辞書が空です。'; return; }
 
-  // キャラごとの集計
-  const stat = new Map(dict.map(d => [d.name, { name: d.name, cnt: 0, before: [], diff: [] }]));
+  // キャラごとの集計（スラッシュの後ろの名前を拾う。辞書は表記ゆれの統一と、スラッシュのないタイトルの補いに使う）
+  const useDict = $('chUseDict').checked;
+  const keyOf = x => chNorm(x).replace(/\s+/g, '');
+  const stat = new Map();
+  const entry = (key, name, fixed) => {
+    let st = stat.get(key);
+    if (!st) { st = { key, name, fixed: false, forms: new Map(), cnt: 0, before: [], diff: [] }; stat.set(key, st); }
+    if (fixed) { st.name = name; st.fixed = true; }
+    return st;
+  };
   const tokenCount = new Map();
-  let withChara = 0;
+  let withChara = 0, withSlash = 0;
   for (const id of new Set([...A.keys(), ...B.keys()])) {
-    const t = chNorm(title.get(id) ?? '');
-    let hit = false;
-    for (const d of dict) {
-      if (!d.re.test(t)) continue;
-      hit = true;
-      const st = stat.get(d.name);
+    const raw = title.get(id) ?? '';
+    const t = chNorm(raw);
+    const hits = new Map(); // key -> {name, fixed}
+    const names = chSlashNames(raw);
+    if (names && names.length) {
+      withSlash++;
+      for (const n of names) {
+        const nn = chNorm(n);
+        const ms = dict.filter(d => d.re.test(nn));
+        if (ms.length) for (const d of ms) hits.set(keyOf(d.name), { name: d.name, fixed: true });
+        else hits.set(keyOf(n), { name: n, fixed: false });
+      }
+    } else if (useDict) {
+      for (const d of dict) if (d.re.test(t)) hits.set(keyOf(d.name), { name: d.name, fixed: true });
+    }
+    if (hits.size) withChara++;
+    for (const [key, h] of hits) {
+      const st = entry(key, h.name, h.fixed);
+      if (!h.fixed) st.forms.set(h.name, (st.forms.get(h.name) ?? 0) + 1);
       st.cnt++;
       if (A.has(id)) st.before.push(A.get(id));
       if (A.has(id) && B.has(id)) st.diff.push(B.get(id) - A.get(id));
     }
-    if (hit) withChara++;
     // 辞書にない候補
-    for (const tok of chTokens(title.get(id) ?? '')) {
+    for (const tok of chTokens(raw)) {
       const nt = chNorm(tok);
       if (dict.some(d => d.re.test(nt))) continue;
       tokenCount.set(tok, (tokenCount.get(tok) ?? 0) + 1);
     }
+  }
+  // 辞書にない名前は、いちばん多く使われている書き方を表示名にする
+  for (const st of stat.values()) {
+    if (!st.fixed && st.forms.size) st.name = [...st.forms.entries()].sort((x, y) => y[1] - x[1])[0][0];
   }
 
   const top = [...stat.values()].filter(s => s.cnt > 0)
@@ -2540,10 +2574,10 @@ async function renderChara() {
 
   const total = new Set([...A.keys(), ...B.keys()]).size;
   $('chNote').textContent =
-    `辞書のキャラ名を含む動画は、全${L(total)}本のうち${L(withChara)}本でした。1本の動画に複数のキャラ名があれば、それぞれのキャラに数えます。` +
+    `キャラ名を拾えた動画は、全${L(total)}本のうち${L(withChara)}本でした（タイトルにスラッシュと名前がある動画は${L(withSlash)}本）。1本の動画に複数のキャラ名があれば、それぞれのキャラに数えます。名前は、大文字・小文字、全角・半角、空白の違いを区別せずにまとめています。` +
     `「ネタバレ前」は、ネタバレ前の日（${dA}）に載っている動画、「再生数の差」は、両方の日に載っている動画の、ネタバレ後の再生数 − ネタバレ前の再生数です。` +
     '中央値は、再生数を小さい順に並べたときの真ん中の値（偶数本のときは、真ん中の2本の平均）、1動画あたりの平均は、合計 ÷ 動画数です。' +
-    (top.length < CHARA_TOP ? ` 辞書のキャラのうち、タイトルに含まれていたのは${L(top.length)}キャラでした。` : '');
+    (top.length < CHARA_TOP ? ` 拾えたキャラは${L(top.length)}キャラでした。` : '');
 
   // 辞書にない候補
   const cands = [...tokenCount.entries()].filter(([, n]) => n >= 2).sort((x, y) => y[1] - x[1]).slice(0, 30);
@@ -2610,6 +2644,7 @@ async function init() {
     saveCharaDict(CHARA_DEFAULT_DICT);
     renderChara();
   };
+  $('chUseDict').onchange = renderChara;
   $('chBefore').onchange = renderChara;
   $('chAfter').onchange = renderChara;
   $('ovTopLog').onchange = renderOvTop;
