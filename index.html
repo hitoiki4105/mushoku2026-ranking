@@ -1155,16 +1155,34 @@ async function renderSong() {
   if (!found.length) {
     info.textContent = `「${id}」は、保存されているどの取得日のデータにも見つかりませんでした。`;
   } else {
-    const last = found[found.length - 1].row;
+    const lastRec = found[found.length - 1];
+    const last = lastRec.row;
+    // 投稿順位：その日の全曲を投稿日の新しい順に並べたときの上から X 番目（ニコニコの投稿日ソートと同じ並び）。
+    // X が2205以上なら 4410 − X、2205より小さければ X
+    let postRank = null;
+    try {
+      const dd = await getData(lastRec.date);
+      if (!dd.legacy) {
+        const t = r => Date.parse(r.startTime) || 0;
+        const sorted = [...dd.rows].sort((p, q) => t(q) - t(p));
+        const idx = sorted.findIndex(r => r.contentId.toLowerCase() === id);
+        if (idx >= 0) { const X = idx + 1; postRank = X >= 2205 ? 4410 - X : X; }
+      }
+    } catch (e) { /* 取得できなければ投稿順位は出さない */ }
+    if (token !== songToken) return;
     const a = document.createElement('a');
     a.href = 'https://nico.ms/' + encodeURIComponent(last.contentId);
     a.target = '_blank';
     a.rel = 'noopener';
     a.textContent = last.title;
     info.append(
-      `作品ID: ${last.contentId}　`, a,
+      `作品ID: ${last.contentId}　投稿順位: ${postRank == null ? '—' : postRank.toLocaleString()}　`, a,
       `　（投稿: ${fmtDate(last.startTime)}／データあり ${found.length}/${recs.length}日）`
     );
+    const nt = document.createElement('div');
+    nt.className = 'note';
+    nt.textContent = '投稿順位：数値が小さいほど、ニコニコの検索条件の「投稿日」での露出頻度が増える傾向があるかもしれません。';
+    info.appendChild(nt);
     addHistory(last.contentId, last.title); // 見つかった曲だけを履歴に残す
   }
   renderSongTable();
