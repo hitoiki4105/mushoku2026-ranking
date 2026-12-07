@@ -32,6 +32,9 @@
   #ovTopRadios label { margin-right: 10px; white-space: nowrap; }
   #charaView p { margin: 8px 0; }
   #charaView label { margin-right: 12px; white-space: nowrap; }
+  #charaView th.chSort { cursor: pointer; user-select: none; }
+  #charaView th.chSort:hover { background: #e8eef7; }
+  #charaView .arw { font-size: 11px; margin-left: 2px; }
   #chDict { width: 100%; box-sizing: border-box; font-family: monospace; font-size: 13px; }
   th.grp { text-align: center; border-bottom: 1px solid #999; background: #f4f4f4; }
   details.ovDetails { margin: 16px 0; }
@@ -356,6 +359,10 @@
     <label>ネタバレ後の日 <input type="date" id="chAfter" value="2026-11-29"></label>
     <span id="chMsg"></span>
   </p>
+  <p>表示するデータ：
+    <label><input type="radio" name="chExcl" id="chExclNone" checked> 除外なし</label>
+    <label><input type="radio" name="chExcl" id="chExcl108"> 再生数上位１０８個のデータを除外</label>
+  </p>
   <p><label><input type="checkbox" id="chUseDict" checked> スラッシュのないタイトルは、辞書を使ってタイトル全体から拾う</label></p>
 
   <details class="ovDetails">
@@ -370,13 +377,15 @@
     <table>
       <thead>
         <tr>
-          <th rowspan="2">順位</th><th rowspan="2">キャラ名</th><th rowspan="2">使用された動画数<br>（両日の合計・重複なし）</th>
-          <th class="grp" colspan="4">ネタバレ前</th>
-          <th class="grp" colspan="4">再生数の差（ネタバレ後 − ネタバレ前）</th>
+          <th rowspan="2">順位</th><th rowspan="2">キャラ名</th>
+          <th rowspan="2" class="chSort" data-k="cnt">使用された動画数<br>（両日の合計・重複なし）<span class="arw"></span></th>
+          <th rowspan="2" class="chSort" data-k="tag">タグ付与数（％）<span class="arw"></span></th>
+          <th class="grp" colspan="3">ネタバレ前</th>
+          <th class="grp" colspan="3">再生数の差（ネタバレ後 − ネタバレ前）</th>
         </tr>
         <tr>
-          <th>再生数の合計</th><th>中央値</th><th>1動画あたりの平均</th><th>動画数</th>
-          <th>再生数の合計</th><th>中央値</th><th>1動画あたりの平均</th><th>動画数</th>
+          <th class="chSort" data-k="bSum">再生数の合計<span class="arw"></span></th><th class="chSort" data-k="bMed">中央値<span class="arw"></span></th><th class="chSort" data-k="bAvg">平均<span class="arw"></span></th>
+          <th class="chSort" data-k="dSum">再生数の合計<span class="arw"></span></th><th class="chSort" data-k="dMed">中央値<span class="arw"></span></th><th class="chSort" data-k="dAvg">平均<span class="arw"></span></th>
         </tr>
       </thead>
       <tbody id="chBody"></tbody>
@@ -2327,6 +2336,7 @@ function renderOvTop() {
 }
 
 /* ---------- キャラ別分析 ---------- */
+const CHARA_EXCL = 108;                      // 「除外」するデータの本数（ネタバレ前の再生数・再生数の差、それぞれの上位）
 const CHARA_TOP = 100;                       // 表示するキャラの数
 const CHARA_DICT_KEY = 'mushoku_chara_dict_v1';
 // キャラ名の辞書の初期値（1行に1キャラ。「キャラ名=別名1,別名2」）
@@ -2406,6 +2416,7 @@ SeeU
 開発コードミキ`;
 let chToken = 0;
 
+const chKey = x => chNorm(x).replace(/\s+/g, '');
 const chNorm = s => String(s).normalize('NFKC').toLowerCase();
 const chEscape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -2428,7 +2439,7 @@ function parseCharaDict(text) {
     const aliases = eq < 0 ? [] : line.slice(eq + 1).split(/[,，、]/).map(a => a.trim()).filter(Boolean);
     if (!name) continue;
     const all = [...new Set([name, ...aliases].map(chNorm).filter(Boolean))].sort((x, y) => y.length - x.length);
-    out.push({ name, re: new RegExp(all.map(chAliasPattern).join('|'), 'u') });
+    out.push({ name, keys: new Set(all.map(a => a.replace(/\s+/g, ''))), re: new RegExp(all.map(chAliasPattern).join('|'), 'u') });
   }
   return out;
 }
@@ -2478,10 +2489,14 @@ async function renderChara() {
   if (missing.length) { msg.textContent = `${missing.join('、')} の取得データがありません。`; return; }
 
   msg.textContent = '読み込み中…';
+  const latest = dates[0]; // タグは、いちばん新しい取得日のデータから読む
+  let DL = null;
   const [DA, DB] = await Promise.all([getData(dA), getData(dB)]);
+  try { DL = await getData(latest); } catch (e) { DL = null; }
   if (token !== chToken) return;
   const rowsA = DA.legacy ? legacyRows(DA) : DA.rows;
   const rowsB = DB.legacy ? legacyRows(DB) : DB.rows;
+  const rowsL = DL ? (DL.legacy ? legacyRows(DL) : DL.rows) : [];
   const warns = [];
   for (const [d, dd, rows] of [[dA, DA, rowsA], [dB, DB, rowsB]]) {
     if (dd.legacy) warns.push(`${d} は旧形式（上位のみ保存）のデータのため、全曲ではありません。`);
@@ -2496,41 +2511,67 @@ async function renderChara() {
   for (const r of rowsA) if (typeof r.viewCounter === 'number') { A.set(r.contentId, r.viewCounter); title.set(r.contentId, r.title); }
   for (const r of rowsB) if (typeof r.viewCounter === 'number') { B.set(r.contentId, r.viewCounter); title.set(r.contentId, r.title); }
 
+  // タグ（作品ID -> 名前の候補の集合）。空白で区切られたタグが並んでいる場合に備えて、隣り合う語をつなげた形も入れる
+  const tagSets = new Map();
+  let hasTags = false;
+  for (const r of rowsL) {
+    if (r.tags == null || r.tags === '') continue;
+    hasTags = true;
+    const arr = (Array.isArray(r.tags) ? r.tags : String(r.tags).split(/\s+/)).map(chKey).filter(Boolean);
+    const set = new Set(arr);
+    for (let n = 2; n <= 3; n++) for (let i = 0; i + n <= arr.length; i++) set.add(arr.slice(i, i + n).join(''));
+    tagSets.set(r.contentId, set);
+  }
+
+  // 「再生数上位108個のデータを除外」：ネタバレ前の再生数の上位108本と、再生数の差の上位108本（重ねて数えず、1本ずつ除く）
+  const excluded = new Set();
+  if ($('chExcl108').checked) {
+    const bef = [...A.entries()].sort((x, y) => y[1] - x[1]).slice(0, CHARA_EXCL);
+    const dif = [...new Set([...A.keys(), ...B.keys()])].map(id => [id, (B.get(id) ?? 0) - (A.get(id) ?? 0)])
+      .sort((x, y) => y[1] - x[1]).slice(0, CHARA_EXCL);
+    for (const [id] of bef) excluded.add(id);
+    for (const [id] of dif) excluded.add(id);
+  }
+
   const dict = parseCharaDict($('chDict').value);
+  const useDict = $('chUseDict').checked;
 
   // キャラごとの集計（スラッシュの後ろの名前を拾う。辞書は表記ゆれの統一と、スラッシュのないタイトルの補いに使う）
-  const useDict = $('chUseDict').checked;
-  const keyOf = x => chNorm(x).replace(/\s+/g, '');
   const stat = new Map();
-  const entry = (key, name, fixed) => {
+  const entry = (key, h) => {
     let st = stat.get(key);
-    if (!st) { st = { key, name, fixed: false, forms: new Map(), cnt: 0, before: [], diff: [] }; stat.set(key, st); }
-    if (fixed) { st.name = name; st.fixed = true; }
+    if (!st) { st = { key, name: h.name, fixed: false, keys: new Set(), forms: new Map(), cnt: 0, tag: 0, before: [], diff: [] }; stat.set(key, st); }
+    if (h.fixed) { st.name = h.name; st.fixed = true; }
+    for (const k of h.keys) st.keys.add(k);
     return st;
   };
   const tokenCount = new Map();
-  let withChara = 0, withSlash = 0;
+  let withChara = 0, withSlash = 0, total = 0;
   for (const id of new Set([...A.keys(), ...B.keys()])) {
+    if (excluded.has(id)) continue;
+    total++;
     const raw = title.get(id) ?? '';
     const t = chNorm(raw);
-    const hits = new Map(); // key -> {name, fixed}
+    const hits = new Map(); // key -> {name, fixed, keys}
     const names = chSlashNames(raw);
     if (names && names.length) {
       withSlash++;
       for (const n of names) {
         const nn = chNorm(n);
         const ms = dict.filter(d => d.re.test(nn));
-        if (ms.length) for (const d of ms) hits.set(keyOf(d.name), { name: d.name, fixed: true });
-        else hits.set(keyOf(n), { name: n, fixed: false });
+        if (ms.length) for (const d of ms) hits.set(chKey(d.name), { name: d.name, fixed: true, keys: d.keys });
+        else hits.set(chKey(n), { name: n, fixed: false, keys: new Set([chKey(n)]) });
       }
     } else if (useDict) {
-      for (const d of dict) if (d.re.test(t)) hits.set(keyOf(d.name), { name: d.name, fixed: true });
+      for (const d of dict) if (d.re.test(t)) hits.set(chKey(d.name), { name: d.name, fixed: true, keys: d.keys });
     }
     if (hits.size) withChara++;
+    const tagSet = tagSets.get(id);
     for (const [key, h] of hits) {
-      const st = entry(key, h.name, h.fixed);
+      const st = entry(key, h);
       if (!h.fixed) st.forms.set(h.name, (st.forms.get(h.name) ?? 0) + 1);
       st.cnt++;
+      if (tagSet && [...h.keys].some(k => tagSet.has(k))) st.tag++;
       if (A.has(id)) st.before.push(A.get(id));
       if (A.has(id) && B.has(id)) st.diff.push(B.get(id) - A.get(id));
     }
@@ -2550,33 +2591,29 @@ async function renderChara() {
     .sort((x, y) => y.cnt - x.cnt || x.name.localeCompare(y.name, 'ja'))
     .slice(0, CHARA_TOP);
 
-  const L = n => n.toLocaleString();
-  const f1 = v => v.toLocaleString(undefined, { maximumFractionDigits: 1 });
-  const sg1 = v => (v >= 0 ? '+' : '') + f1(v);
   const sum = a => a.reduce((s, x) => s + x, 0);
-  const cell = (v, fmt) => td(v == null ? '—' : fmt(v), 'num');
-
   top.forEach((s, i) => {
-    const tr = document.createElement('tr');
-    tr.appendChild(td(i + 1, 'num'));
-    tr.appendChild(td(s.name));
-    tr.appendChild(td(L(s.cnt), 'num'));
-    tr.appendChild(cell(s.before.length ? sum(s.before) : null, L));
-    tr.appendChild(cell(chMedian(s.before), f1));
-    tr.appendChild(cell(chMean(s.before), f1));
-    tr.appendChild(td(L(s.before.length), 'num'));
-    tr.appendChild(cell(s.diff.length ? sum(s.diff) : null, v => fmtDiff(v)));
-    tr.appendChild(cell(chMedian(s.diff), sg1));
-    tr.appendChild(cell(chMean(s.diff), sg1));
-    tr.appendChild(td(L(s.diff.length), 'num'));
-    body.appendChild(tr);
+    s.rank = i + 1;
+    s.bSum = s.before.length ? sum(s.before) : null;
+    s.bMed = chMedian(s.before);
+    s.bAvg = chMean(s.before);
+    s.dSum = s.diff.length ? sum(s.diff) : null;
+    s.dMed = chMedian(s.diff);
+    s.dAvg = chMean(s.diff);
+    s.hasTags = hasTags;
   });
+  chRows = top;
+  chDrawRows();
 
-  const total = new Set([...A.keys(), ...B.keys()]).size;
+  const L = n => n.toLocaleString();
   $('chNote').textContent =
     `キャラ名を拾えた動画は、全${L(total)}本のうち${L(withChara)}本でした（タイトルにスラッシュと名前がある動画は${L(withSlash)}本）。1本の動画に複数のキャラ名があれば、それぞれのキャラに数えます。名前は、大文字・小文字、全角・半角、空白の違いを区別せずにまとめています。` +
+    (excluded.size ? `「再生数上位108個のデータを除外」では、ネタバレ前の再生数の上位108本と、再生数の差の上位108本（重なりを除いて${L(excluded.size)}本）を、すべての集計から除いています。` : '') +
     `「ネタバレ前」は、ネタバレ前の日（${dA}）に載っている動画、「再生数の差」は、両方の日に載っている動画の、ネタバレ後の再生数 − ネタバレ前の再生数です。` +
-    '中央値は、再生数を小さい順に並べたときの真ん中の値（偶数本のときは、真ん中の2本の平均）、1動画あたりの平均は、合計 ÷ 動画数です。' +
+    '中央値は、再生数を小さい順に並べたときの真ん中の値（偶数本のときは、真ん中の2本の平均）、平均は、合計 ÷ 動画数です。' +
+    `「タグ付与数（％）」は、使用された動画のうち、その名前が動画のタグにも付いている動画の数と、その割合です（タグは、いちばん新しい取得日 ${latest} のデータで調べています）。` +
+    (hasTags ? '' : ' ただし、取得データにタグがまだ入っていないため、タグ付与数は表示できません。') +
+    '表の見出しをクリックすると、その項目で並べ替えます（順位は、使用された動画数の順位です）。' +
     (top.length < CHARA_TOP ? ` 拾えたキャラは${L(top.length)}キャラでした。` : '');
 
   // 辞書にない候補
@@ -2584,6 +2621,43 @@ async function renderChara() {
   $('chCandidates').textContent = cands.length
     ? cands.map(([t, n]) => `${t}（${L(n)}本）`).join('、')
     : '該当する語はありませんでした。';
+}
+
+// 表の並べ替えと描画
+let chRows = [];
+const chSort = { k: 'cnt', dir: -1 }; // dir: -1 = 多い順
+function chDrawRows() {
+  const body = $('chBody');
+  body.replaceChildren();
+  const k = chSort.k, dir = chSort.dir;
+  const rows = [...chRows].sort((x, y) => {
+    const a = x[k], b = y[k];
+    if (a == null && b == null) return x.rank - y.rank;
+    if (a == null) return 1;
+    if (b == null) return -1;
+    return (a - b) * -dir || x.rank - y.rank;
+  });
+  const L = n => n.toLocaleString();
+  const f1 = v => v.toLocaleString(undefined, { maximumFractionDigits: 1 });
+  const sg1 = v => (v >= 0 ? '+' : '') + f1(v);
+  const cell = (v, fmt) => td(v == null ? '—' : fmt(v), 'num');
+  for (const s of rows) {
+    const tr = document.createElement('tr');
+    tr.appendChild(td(s.rank, 'num'));
+    tr.appendChild(td(s.name));
+    tr.appendChild(td(L(s.cnt), 'num'));
+    tr.appendChild(td(s.hasTags ? `${L(s.tag)}（${((s.tag / s.cnt) * 100).toFixed(1)}%）` : '—', 'num'));
+    tr.appendChild(cell(s.bSum, L));
+    tr.appendChild(cell(s.bMed, f1));
+    tr.appendChild(cell(s.bAvg, f1));
+    tr.appendChild(cell(s.dSum, v => fmtDiff(v)));
+    tr.appendChild(cell(s.dMed, sg1));
+    tr.appendChild(cell(s.dAvg, sg1));
+    body.appendChild(tr);
+  }
+  for (const th of document.querySelectorAll('#charaView th.chSort')) {
+    th.querySelector('.arw').textContent = th.dataset.k === k ? (dir < 0 ? '▼' : '▲') : '';
+  }
 }
 
 // 辞書の保存・読み込み
@@ -2645,6 +2719,15 @@ async function init() {
     renderChara();
   };
   $('chUseDict').onchange = renderChara;
+  $('chExclNone').onchange = renderChara;
+  $('chExcl108').onchange = renderChara;
+  for (const th of document.querySelectorAll('#charaView th.chSort')) {
+    th.onclick = () => {
+      const k = th.dataset.k;
+      if (chSort.k === k) chSort.dir = -chSort.dir; else { chSort.k = k; chSort.dir = -1; }
+      chDrawRows();
+    };
+  }
   $('chBefore').onchange = renderChara;
   $('chAfter').onchange = renderChara;
   $('ovTopLog').onchange = renderOvTop;
