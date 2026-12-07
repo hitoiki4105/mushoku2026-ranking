@@ -367,6 +367,7 @@
   <p>表示するデータ：
     <label><input type="radio" name="chExcl" id="chExclNone" checked> 除外なし</label>
     <label><input type="radio" name="chExcl" id="chExcl108"> 再生数上位１０８個のデータを除外</label>
+    <label><input type="radio" name="chExcl" id="chExcl360"> 再生数上位３６０個のデータを除外</label>
   </p>
   <p>表示する列：
     <label><input type="radio" name="chCols" id="chColsB" checked> ネタバレ前</label>
@@ -2394,7 +2395,7 @@ function renderOvTop() {
 }
 
 /* ---------- キャラ別分析 ---------- */
-const CHARA_EXCL = 108;                      // 「除外」するデータの本数（ネタバレ前の再生数・再生数の差、それぞれの上位）
+const CHARA_EXCL_N = [108, 360];                      // 「除外」するデータの本数（ネタバレ前の再生数・再生数の差、それぞれの上位）
 const CHARA_TOP = 100;                       // 表示するキャラの数
 const CHARA_DICT_KEY = 'mushoku_chara_dict_v1';
 const CH_METRICS = [
@@ -2595,12 +2596,13 @@ async function renderChara() {
     tagSets.set(r.contentId, set);
   }
 
-  // 「再生数上位108個のデータを除外」：ネタバレ前の再生数の上位108本と、再生数の差の上位108本（重ねて数えず、1本ずつ除く）
+  // 「再生数上位108／360個のデータを除外」：ネタバレ前の再生数の上位N本と、再生数の差の上位N本（重ねて数えず、1本ずつ除く）
   const excluded = new Set();
-  if ($('chExcl108').checked) {
-    const bef = [...A.entries()].sort((x, y) => y[1] - x[1]).slice(0, CHARA_EXCL);
+  const exclN = $('chExcl360').checked ? 360 : $('chExcl108').checked ? 108 : 0;
+  if (exclN) {
+    const bef = [...A.entries()].sort((x, y) => y[1] - x[1]).slice(0, exclN);
     const dif = [...new Set([...A.keys(), ...B.keys()])].map(id => [id, (B.get(id) ?? 0) - (A.get(id) ?? 0)])
-      .sort((x, y) => y[1] - x[1]).slice(0, CHARA_EXCL);
+      .sort((x, y) => y[1] - x[1]).slice(0, exclN);
     for (const [id] of bef) excluded.add(id);
     for (const [id] of dif) excluded.add(id);
   }
@@ -2684,7 +2686,7 @@ async function renderChara() {
   const L = n => n.toLocaleString();
   $('chNote').textContent =
     `キャラ名を拾えた動画は、全${L(total)}本のうち${L(withChara)}本でした（タイトルにスラッシュと名前がある動画は${L(withSlash)}本）。1本の動画に複数のキャラ名があれば、それぞれのキャラに数えます。名前は、大文字・小文字、全角・半角、空白の違いを区別せずにまとめています。` +
-    (excluded.size ? `「再生数上位108個のデータを除外」では、ネタバレ前の再生数の上位108本と、再生数の差の上位108本（重なりを除いて${L(excluded.size)}本）を、すべての集計から除いています。` : '') +
+    (excluded.size ? `「再生数上位${exclN}個のデータを除外」では、ネタバレ前の再生数の上位${exclN}本と、再生数の差の上位${exclN}本（重なりを除いて${L(excluded.size)}本）を、すべての集計から除いています。` : '') +
     `「ネタバレ前」は、ネタバレ前の日（${dA}）に載っている動画、「再生数の差」は、両方の日に載っている動画の、ネタバレ後の再生数 − ネタバレ前の再生数です。` +
     '中央値は、再生数を小さい順に並べたときの真ん中の値（偶数本のときは、真ん中の2本の平均）、平均は、合計 ÷ 動画数です。' +
     `「タグ付与数（％）」は、使用された動画のうち、その名前が動画のタグにも付いている動画の数と、その割合です（タグは、いちばん新しい取得日 ${latest} のデータで調べています）。` +
@@ -2887,6 +2889,7 @@ async function init() {
   $('chUseDict').onchange = renderChara;
   $('chExclNone').onchange = renderChara;
   $('chExcl108').onchange = renderChara;
+  $('chExcl360').onchange = renderChara;
   const applyCols = () => {
     const b = $('chColsB').checked, d = $('chColsD').checked;
     $('charaView').classList.toggle('hideB', d);
